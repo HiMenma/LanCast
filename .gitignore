@@ -1,0 +1,22 @@
+# Build artifacts
+build/
+DerivedData/
+mac/build/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+*.xcresult
+
+# Runtime logs / captures / large temp streams
+*.log
+tmp/
+work/
+outputs/
+.alma-snapshots/
+*.bmp
+*.h265
+*.h264
+*.annexb
+!docs/screenshots/*.png
+!docs/screenshots/*.bmp
+!testdata/*.json
