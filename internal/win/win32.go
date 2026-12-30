@@ -38,31 +38,31 @@ var (
 )
 
 const (
-	wsPopup           = 0x80000000
-	wsVisible         = 0x10000000
-	wsOverlappedWindow = 0x00cf0000
-	wsExTopmost       = 0x00000008
-	wsExToolWindow    = 0x00000080
-	wmDestroy         = 0x0002
-	wmClose           = 0x0010
-	wmPaint           = 0x000F
-	wmKeyDown         = 0x0100
-	wmSysKeyDown      = 0x0104
-	wmHotkey          = 0x0312
-	wmApp             = 0x8000
-	swShow            = 5
-	swHide            = 0
-	swpNoZOrder       = 0x0004
-	swpNoActivate     = 0x0010
-	swpShowWindow     = 0x0040
-	swpFrameChanged   = 0x0020
-	pmRemove          = 0x0001
-	vkEscape          = 0x1B
-	vkF11             = 0x7A
-	csVRedraw         = 0x0001
-	csHRedraw         = 0x0002
-	idcArrow          = 32512
-	monitorInfoFPrimary = 1
+	wsPopup                  = 0x80000000
+	wsVisible                = 0x10000000
+	wsOverlappedWindow       = 0x00cf0000
+	wsExTopmost              = 0x00000008
+	wsExToolWindow           = 0x00000080
+	wmDestroy                = 0x0002
+	wmClose                  = 0x0010
+	wmPaint                  = 0x000F
+	wmKeyDown                = 0x0100
+	wmSysKeyDown             = 0x0104
+	wmHotkey                 = 0x0312
+	wmApp                    = 0x8000
+	swShow                   = 5
+	swHide                   = 0
+	swpNoZOrder              = 0x0004
+	swpNoActivate            = 0x0010
+	swpShowWindow            = 0x0040
+	swpFrameChanged          = 0x0020
+	pmRemove                 = 0x0001
+	vkEscape                 = 0x1B
+	vkF11                    = 0x7A
+	csVRedraw                = 0x0001
+	csHRedraw                = 0x0002
+	idcArrow                 = 32512
+	monitorInfoFPrimary      = 1
 	dwmwaExtendedFrameBounds = 9
 )
 
@@ -111,11 +111,11 @@ type MSG struct {
 
 // MonitorInfo describes one active display in physical pixels (PMv2).
 type MonitorInfo struct {
-	Index    int
-	Rect     RECT
-	Work     RECT
-	Primary  bool
-	DPI      uint32
+	Index   int
+	Rect    RECT
+	Work    RECT
+	Primary bool
+	DPI     uint32
 }
 
 // SetPerMonitorV2DPI makes the process DPI aware before any window is created.
@@ -195,12 +195,12 @@ func GetWindowRectSize(hwnd uintptr) RECT {
 
 // Window is a Win32 top-level window.
 type Window struct {
-	Hwnd       uintptr
-	OnKeyDown  func(vk uint32)
-	OnClose    func()
-	OnPaint    func()
-	closed     bool
-	className  string
+	Hwnd      uintptr
+	OnKeyDown func(vk uint32)
+	OnClose   func()
+	OnPaint   func()
+	closed    bool
+	className string
 }
 
 var (

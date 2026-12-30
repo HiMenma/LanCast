@@ -3,13 +3,13 @@
 // Windows platform implementations (MF MFT and FFmpeg pipe backends).
 package decoderapi
 
-import "unsafe"
+import "time"
 
 // DecodedFrame is one decoded picture ready for rendering.
 type DecodedFrame struct {
 	// TexNV12 is an ID3D11Texture2D* (NV12) on Windows. It is valid until
 	// Release is called.
-	TexNV12 unsafe.Pointer
+	TexNV12 uintptr
 	// SRVY / SRVUV are D3D11 shader resource views (plane 0 R8, plane 1 R8G8)
 	// for the decoded texture when IsGPU is true.
 	SRVY, SRVUV uintptr
@@ -23,7 +23,9 @@ type DecodedFrame struct {
 	IsGPU      bool
 	DecodeMs   float64
 	// Release returns the frame's texture/buffer to the decoder pool.
-	Release func()
+	CompleteAt time.Time
+	DecodedAt  time.Time
+	Release    func()
 }
 
 // Decoder decodes Annex B access units. Decode is synchronous and returns

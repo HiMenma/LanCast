@@ -14,40 +14,44 @@ import (
 
 // Media Foundation GUIDs and constants.
 var (
-	iidIMFTransform        = guidFromStr("bf94c121-5b05-4e6f-8000-ba598961414d")
-	iidICodecAPI           = guidFromStr("901db4c7-31ce-41a2-85dc-8fa0bf41b8da")
-	iidIMFDXGIBuffer       = guidFromStr("e7174cfa-1c9e-48b1-8866-626226bfc258")
-	iidIMF2DBuffer         = guidFromStr("7dc9d5f9-9ed9-44ec-9bbf-0600bb589fbb")
-	clsidMSH264DecoderMFT  = guidFromStr("62ce7e72-4c71-4d20-b15d-452831a87d9d")
-	clsidMSH265DecoderMFT  = guidFromStr("420a51a3-d605-430c-b4fc-45274fa6c562")
-	guidMFMediaTypeVideo   = guidFromStr("73646976-0000-0010-8000-00aa00389b71")
-	guidMFVideoFormatH264  = guidFromStr("34363248-0000-0010-8000-00aa00389b71")
-	guidMFVideoFormatHEVC  = guidFromStr("43564548-0000-0010-8000-00aa00389b71")
-	guidMFVideoFormatNV12  = guidFromStr("3231564e-0000-0010-8000-00aa00389b71")
-	guidMFMTMajorType      = guidFromStr("48eba18e-f8c9-4687-bf11-0a74c9f96a8f")
-	guidMFMTSubtype        = guidFromStr("f7e34c9a-42e8-4714-b74b-cb29d72c35e5")
-	guidMFMTFrameSize      = guidFromStr("1652c33d-d6b2-4012-b834-72030849a37d")
-	guidMFMTFrameRate      = guidFromStr("c459a2e8-3d2c-4e44-b132-fee5156c7bb0")
-	guidMFMTInterlaceMode  = guidFromStr("e2724bb8-e676-4806-b4b2-a8d6efb44ccd")
-	guidMFMTPixelAspect    = guidFromStr("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6")
+	iidIMFTransform            = guidFromStr("bf94c121-5b05-4e6f-8000-ba598961414d")
+	iidICodecAPI               = guidFromStr("901db4c7-31ce-41a2-85dc-8fa0bf41b8da")
+	iidIMFDXGIBuffer           = guidFromStr("e7174cfa-1c9e-48b1-8866-626226bfc258")
+	iidIMF2DBuffer             = guidFromStr("7dc9d5f9-9ed9-44ec-9bbf-0600bb589fbb")
+	clsidMSH264DecoderMFT      = guidFromStr("62ce7e72-4c71-4d20-b15d-452831a87d9d")
+	clsidMSH265DecoderMFT      = guidFromStr("420a51a3-d605-430c-b4fc-45274fa6c562")
+	guidMFMediaTypeVideo       = guidFromStr("73646976-0000-0010-8000-00aa00389b71")
+	guidMFVideoFormatH264      = guidFromStr("34363248-0000-0010-8000-00aa00389b71")
+	guidMFVideoFormatHEVC      = guidFromStr("43564548-0000-0010-8000-00aa00389b71")
+	guidMFVideoFormatNV12      = guidFromStr("3231564e-0000-0010-8000-00aa00389b71")
+	guidMFMTMajorType          = guidFromStr("48eba18e-f8c9-4687-bf11-0a74c9f96a8f")
+	guidMFMTSubtype            = guidFromStr("f7e34c9a-42e8-4714-b74b-cb29d72c35e5")
+	guidMFMTFrameSize          = guidFromStr("1652c33d-d6b2-4012-b834-72030849a37d")
+	guidMFMTFrameRate          = guidFromStr("c459a2e8-3d2c-4e44-b132-fee5156c7bb0")
+	guidMFMTInterlaceMode      = guidFromStr("e2724bb8-e676-4806-b4b2-a8d6efb44ccd")
+	guidMFMTPixelAspect        = guidFromStr("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6")
+	guidMFMTColorPrimaries     = guidFromStr("dbfbe4d7-0740-4ee0-8192-850ab0e21935") // MF_MT_VIDEO_PRIMARIES
+	guidMFMTTransferFunction   = guidFromStr("5fb0fce9-be5c-4935-a811-ec838f8eed93") // MF_MT_TRANSFER_FUNCTION
+	guidMFMTYUVMatrix          = guidFromStr("3e23d450-2c75-4d25-a00e-b91670d12327") // MF_MT_YUV_MATRIX
+	guidMFMTNominalRange       = guidFromStr("c21b8ee5-b956-4071-8daf-325edf5cab11") // MF_MT_VIDEO_NOMINAL_RANGE
 	guidMFTransformAsyncUnlock = guidFromStr("e5666d6b-3422-4eb6-a421-da7db1f8e207")
-	guidCodecAPILowLatency = guidFromStr("9c27891a-ed7a-40e1-88e8-b22727a024ee")
+	guidCodecAPILowLatency     = guidFromStr("9c27891a-ed7a-40e1-88e8-b22727a024ee")
 )
 
 const (
-	mfVersion             = 0x20070
-	mfEMessageSetD3DManager = 2
-	mfMsgBeginStreaming   = 0x10000000
-	mfMsgStartOfStream    = 0x10000003
-	mfMsgEndOfStream      = 0x10000002
-	mfMsgCommandFlush     = 0
-	mftOutputStreamProvidesSamples = 0x100
+	mfVersion                        = 0x20070
+	mfEMessageSetD3DManager          = 2
+	mfMsgBeginStreaming              = 0x10000000
+	mfMsgStartOfStream               = 0x10000003
+	mfMsgEndOfStream                 = 0x10000002
+	mfMsgCommandFlush                = 0
+	mftOutputStreamProvidesSamples   = 0x100
 	mftOutputStreamCanProvideSamples = 0x200
-	hrMFTransformNeedMoreInput = 0xc00d6d72
-	hrMFTransformStreamChange  = 0xc00d6d61
-	hrMFNotAccepting           = 0xc00d36b5
-	hrMFInvalidMediaType       = 0xc00d36b4
-	hrMFTransformTypeNotSet    = 0xc00d6d60
+	hrMFTransformNeedMoreInput       = 0xc00d6d72
+	hrMFTransformStreamChange        = 0xc00d6d61
+	hrMFNotAccepting                 = 0xc00d36b5
+	hrMFInvalidMediaType             = 0xc00d36b4
+	hrMFTransformTypeNotSet          = 0xc00d6d60
 )
 
 var (
@@ -80,9 +84,9 @@ type mftOutData struct {
 }
 
 type mftOutputStreamInfo struct {
-	Flags       uint32
-	Size        uint32
-	Alignment   uint32
+	Flags     uint32
+	Size      uint32
+	Alignment uint32
 }
 
 type mftInputStreamInfo struct {
@@ -113,17 +117,25 @@ type MFDecoder struct {
 	providesSamples bool
 	outSampleSize   int
 
-	codec string
-	width int
+	codec  string
+	width  int
 	height int
-	texW  int
-	texH  int
+	texW   int
+	texH   int
 
 	pool     []mfPoolSlot
 	poolNext int
 
-	path          string
-	framesDecoded uint64
+	path                   string
+	framesDecoded          uint64
+	notAcceptingCount      uint64
+	lastNotAccepting       uint64
+	lastIterOutCount       int
+	lastNeedMoreInputCount uint64
+	piMsTotal              float64
+	drainMsLast            float64
+	debugCount             int
+	pendingOut             []*decoderapi.DecodedFrame
 }
 
 // NewMFDecoder creates and configures an MFT decoder on the renderer's D3D11
@@ -153,10 +165,11 @@ func NewMFDecoder(rend *Renderer, codec string, width, height int) (*MFDecoder, 
 	}
 	d.mft = mft
 
-	// Unlock async MFT so the synchronous ProcessInput/ProcessOutput model works.
+	// Unlock async MFT so synchronous ProcessInput/ProcessOutput works.
 	var attrs uintptr
 	if hr := comCallHR(mft, 8, uintptr(unsafe.Pointer(&attrs))); hr >= 0 && attrs != 0 {
 		comSetUINT32(attrs, &guidMFTransformAsyncUnlock, 1)
+		comSetUINT32(attrs, &guidCodecAPILowLatency, 1)
 		comRelease(attrs)
 	}
 
@@ -177,7 +190,7 @@ func NewMFDecoder(rend *Renderer, codec string, width, height int) (*MFDecoder, 
 	comSetUINT64(inType, &guidMFMTFrameRate, uint64(60)<<32|1)
 	comSetUINT64(inType, &guidMFMTPixelAspect, uint64(1)<<32|1)
 	comSetUINT32(inType, &guidMFMTInterlaceMode, 2) // progressive
-	hr = comCallHR(mft, 15, 0, inType, 0) // SetInputType
+	hr = comCallHR(mft, 15, 0, inType, 0)           // SetInputType
 	comRelease(inType)
 	if hr < 0 {
 		d.Close()
@@ -264,12 +277,13 @@ func NewMFDecoder(rend *Renderer, codec string, width, height int) (*MFDecoder, 
 	var isi mftInputStreamInfo
 	comCallHR(mft, 6, 0, uintptr(unsafe.Pointer(&isi)))
 
-	// Low latency mode via ICodecAPI (best effort).
+	// Low latency mode via ICodecAPI: CODECAPI_AVLowLatencyMode requires
+	// VARIANT{VT_UI4, ulVal=1} (VT_BOOL returns E_INVALIDARG 0x80070057 on
+	// the Windows H.264 MFT and silently leaves its 16-frame lookahead on).
 	if capi, hr := comQI(mft, &iidICodecAPI); hr >= 0 && capi != 0 {
 		var pv [24]byte
-		pv[0] = 11 // VT_BOOL
-		pv[8] = 0xff
-		pv[9] = 0xff // VARIANT_TRUE (-1)
+		pv[0] = 19 // VT_UI4
+		pv[8] = 1  // ulVal = 1
 		comCallHR(capi, 9, guidPtr(&guidCodecAPILowLatency), uintptr(unsafe.Pointer(&pv[0])))
 		comRelease(capi)
 	}
@@ -364,7 +378,7 @@ func (d *MFDecoder) Decode(annexB []byte, isIDR bool, frameID uint32, ptsUs uint
 		comRelease(buf)
 		return nil, fmt.Errorf("mf: buffer too small %d < %d", maxLen, len(annexB))
 	}
-	copy(unsafe.Slice((*byte)(unsafe.Pointer(ptr)), len(annexB)), annexB)
+	copyNative(ptr, annexB)
 	comCall(buf, 4)
 	comCallHR(buf, 6, uintptr(len(annexB))) // SetCurrentLength
 	var sample uintptr
@@ -379,7 +393,9 @@ func (d *MFDecoder) Decode(annexB []byte, isIDR bool, frameID uint32, ptsUs uint
 	// ProcessInput; if the MFT is not accepting, drain outputs and retry once.
 	hr := comCallHR(d.mft, 24, 0, sample, 0)
 	if uint32(hr) == hrMFNotAccepting {
-		d.drainOutput(nil, frameID, ptsUs, start)
+		d.notAcceptingCount++
+		drainOut, _ := d.drainOutput(nil, frameID, ptsUs, start)
+		d.pendingOut = append(d.pendingOut, drainOut...)
 		hr = comCallHR(d.mft, 24, 0, sample, 0)
 	}
 	comRelease(sample)
@@ -387,6 +403,12 @@ func (d *MFDecoder) Decode(annexB []byte, isIDR bool, frameID uint32, ptsUs uint
 		return nil, fmt.Errorf("mf: ProcessInput hr=0x%08x", uint32(hr))
 	}
 	frames, err := d.drainOutput(nil, frameID, ptsUs, start)
+	if len(d.pendingOut) > 0 {
+		frames = append(d.pendingOut, frames...)
+		d.pendingOut = nil
+	}
+	d.lastNotAccepting = d.notAcceptingCount
+	d.lastIterOutCount = len(frames)
 	return frames, err
 }
 
@@ -447,6 +469,7 @@ func (d *MFDecoder) drainOutput(dst []*decoderapi.DecodedFrame, frameID uint32, 
 		}
 		switch uint32(hr) {
 		case hrMFTransformNeedMoreInput:
+			d.lastNeedMoreInputCount++
 			return dst, nil
 		case hrMFTransformStreamChange:
 			if err := d.renegotiateOutput(); err != nil {
@@ -503,12 +526,14 @@ func (d *MFDecoder) sampleToFrame(sample uintptr, frameID uint32, ptsUs uint64, 
 		var subIdx uint32
 		comCallHR(dxgiBuf, 4, uintptr(unsafe.Pointer(&subIdx)))
 		slot := d.acquireSlot()
-		// CopySubresourceRegion(dst, 0, 0,0,0, src, subIdx, nil)
+		// CopySubresourceRegion on the shared immediate context (serialized with UI render).
+		d.rend.ctxMu.Lock()
 		comCall(d.ctx, 46, slot.tex, 0, 0, 0, 0, srcTex, uintptr(subIdx), 0)
+		d.rend.ctxMu.Unlock()
 		d.path = "mf-" + d.codec + "-dxva"
 		slotRef := slot
 		return &decoderapi.DecodedFrame{
-			TexNV12: unsafe.Pointer(slot.tex), SRVY: slot.srvY, SRVUV: slot.srvUV,
+			TexNV12: slot.tex, SRVY: slot.srvY, SRVUV: slot.srvUV,
 			Width: d.width, Height: d.height, TexW: d.texW, TexH: d.texH,
 			FrameID: frameID, PtsUs: ptsUs, IsGPU: true, DecodeMs: decodeMs,
 			Release: func() { slotRef.inUse = false },
@@ -542,8 +567,10 @@ func (d *MFDecoder) sampleToFrame(sample uintptr, frameID uint32, ptsUs uint64, 
 	// NV12 2D buffer layout: Y plane at scan0, UV plane at scan0 + pitch*height.
 	yLen := pitch * d.height
 	uvLen := pitch * (d.height / 2)
-	ySlice := unsafe.Slice((*byte)(unsafe.Pointer(scan0)), yLen)
-	uvSlice := unsafe.Slice((*byte)(unsafe.Pointer(scan0+uintptr(yLen))), uvLen)
+	ySlice := make([]byte, yLen)
+	uvSlice := make([]byte, uvLen)
+	readMem(scan0, unsafe.Pointer(&ySlice[0]), yLen)
+	readMem(scan0+uintptr(yLen), unsafe.Pointer(&uvSlice[0]), uvLen)
 	err := d.rend.UploadNV12Strided(ySlice, pitch, uvSlice, pitch, d.width, d.height)
 	if locked {
 		// Unlock2D requires the IMF2DBuffer interface; re-QI briefly.
@@ -590,4 +617,12 @@ func (d *MFDecoder) Close() error {
 	comRelease(d.mft)
 	d.mft, d.mgr, d.outType = 0, 0, 0
 	return nil
+}
+
+// copyNative writes b into native address dst.
+func copyNative(dst uintptr, b []byte) {
+	if len(b) == 0 {
+		return
+	}
+	procRtlMoveMemory.Call(dst, uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
 }

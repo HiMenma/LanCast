@@ -1,7 +1,9 @@
 # Build artifacts
 build/
+build-release/
 DerivedData/
 mac/build/
+build-release/
 *.xcuserstate
 xcuserdata/
 .DS_Store
@@ -20,3 +22,7 @@ outputs/
 !docs/screenshots/*.png
 !docs/screenshots/*.bmp
 !testdata/*.json
+
+!docs/screenshots/ui/*.png
+!docs/screenshots/loopback_*.png
+!docs/screenshots/win_e2e_*.png

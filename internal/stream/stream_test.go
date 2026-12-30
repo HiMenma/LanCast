@@ -534,10 +534,10 @@ func TestReceiverAuthFailureAndEpoch(t *testing.T) {
 // and the pipeline must keep recovering and finish with clean output.
 func TestLossyChannelSimulation(t *testing.T) {
 	const (
-		frames     = 1000
-		lossProb   = 0.10
-		retxLoss   = 0.10
-		frameStep  = 16667 * time.Microsecond
+		frames      = 1000
+		lossProb    = 0.10
+		retxLoss    = 0.10
+		frameStep   = 16667 * time.Microsecond
 		k, mP, mIDR = 12, 2, 3
 	)
 	rng := rand.New(rand.NewSource(2026))

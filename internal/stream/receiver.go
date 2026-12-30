@@ -3,6 +3,7 @@ package stream
 import (
 	"encoding/binary"
 	"sort"
+	"sync"
 	"time"
 
 	"lancast/internal/crypto"
@@ -37,15 +38,17 @@ type ReceiverStats struct {
 
 // ReceiverConfig configures a media Receiver.
 type ReceiverConfig struct {
-	Key           [16]byte
-	Salt          [4]byte
-	Epoch         uint32
-	FrameDeadline time.Duration // default 6ms, clamped to 8ms
-	IDRThrottle   time.Duration // default 500ms
-	OnFrame       func(*Frame)
-	OnNack        func(seqs []uint64)
-	OnIDRReq      func(requestID uint64)
-	OnFrameDropped func(frameID uint32)
+	Key              [16]byte
+	Salt             [4]byte
+	Epoch            uint32
+	FrameDeadline    time.Duration // default 6ms, clamped to 8ms
+	IDRThrottle      time.Duration // default 500ms
+	IDRFrameDeadline time.Duration // default 20ms (large IDR bursts)
+	IDFrameDeadline  time.Duration // default 20ms for IDR bursts
+	OnFrame          func(*Frame)
+	OnNack           func(seqs []uint64)
+	OnIDRReq         func(requestID uint64)
+	OnFrameDropped   func(frameID uint32)
 }
 
 type frameState struct {
@@ -56,7 +59,7 @@ type frameState struct {
 	k            int
 	m            int
 	firstArrival time.Time
-	blocks       map[int][]byte // global data pos -> 1336B block
+	blocks       map[int][]byte         // global data pos -> 1336B block
 	parity       map[int]map[int][]byte // group -> parity index p -> 1336B block
 }
 
@@ -72,6 +75,7 @@ type missingEntry struct {
 // recovery, zero-wait frame release, NACK gap feedback, frame deadlines and
 // the NEED_IDR state machine.
 type Receiver struct {
+	mu     sync.Mutex
 	cfg    ReceiverConfig
 	replay *ReplayWindow
 	stats  ReceiverStats
@@ -79,13 +83,14 @@ type Receiver struct {
 	frames map[uint32]*frameState
 	dead   map[uint32]struct{} // completed or dropped frame IDs; late packets are ignored
 
-	waitingIDR     bool
-	lastIDRReq     time.Time
-	lastIDRReqID   uint64
-	idrReqCounter  uint64
-	lastIDRFrameID uint32
-	pendingCopies  int
-	nextCopyAt     time.Time
+	waitingIDR         bool
+	lastIDRReq         time.Time
+	lastIDRReqID       uint64
+	idrReqCounter      uint64
+	lastIDRFrameID     uint32
+	lastHealthyFrameID uint32
+	pendingCopies      int
+	nextCopyAt         time.Time
 
 	highest uint64
 	missing map[uint64]*missingEntry
@@ -102,6 +107,9 @@ func NewReceiver(cfg ReceiverConfig) *Receiver {
 	if cfg.IDRThrottle <= 0 {
 		cfg.IDRThrottle = 500 * time.Millisecond
 	}
+	if cfg.IDRFrameDeadline <= 0 {
+		cfg.IDRFrameDeadline = 20 * time.Millisecond
+	}
 	return &Receiver{
 		cfg:     cfg,
 		replay:  NewReplayWindow(),
@@ -113,6 +121,8 @@ func NewReceiver(cfg ReceiverConfig) *Receiver {
 
 // HandlePacket processes one received 1392-byte UDP media datagram.
 func (r *Receiver) HandlePacket(pkt []byte, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if len(pkt) != protocol.PacketSize {
 		return
 	}
@@ -385,14 +395,26 @@ func (r *Receiver) checkComplete(fs *frameState, now time.Time) {
 // OnFrame has been decoded (ok=true) or failed (ok=false). A successful IDR
 // decode while waiting for an IDR leaves the NEED_IDR state.
 func (r *Receiver) OnDecodeResult(frameID uint32, ok bool, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if ok {
+		if !frameLessThan(frameID, r.lastHealthyFrameID) {
+			r.lastHealthyFrameID = frameID
+		}
 		if r.waitingIDR && frameID == r.lastIDRFrameID {
 			r.waitingIDR = false
 			r.stats.IdrRecoveries++
 		}
 		return
 	}
+	if r.lastHealthyFrameID != 0 && frameLessThan(frameID, r.lastHealthyFrameID) {
+		return
+	}
 	r.enterNeedIDR(now)
+}
+
+func frameLessThan(a, b uint32) bool {
+	return b-a < 0x80000000 && a != b
 }
 
 func (r *Receiver) enterNeedIDR(now time.Time) {
@@ -414,9 +436,15 @@ func (r *Receiver) enterNeedIDR(now time.Time) {
 // Tick drives time-based logic: frame deadlines, the redundant IDR request
 // copy and NACK batching. Call it every 1-2 ms.
 func (r *Receiver) Tick(now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	var expired []uint32
 	for id, fs := range r.frames {
-		if now.Sub(fs.firstArrival) > r.cfg.FrameDeadline {
+		dl := r.cfg.FrameDeadline
+		if fs.isIDR && r.cfg.IDRFrameDeadline > dl {
+			dl = r.cfg.IDRFrameDeadline
+		}
+		if now.Sub(fs.firstArrival) > dl {
 			expired = append(expired, id)
 		}
 	}
@@ -511,6 +539,8 @@ func (r *Receiver) buildNack(now time.Time) []uint64 {
 
 // Stats returns a copy of the receiver counters.
 func (r *Receiver) Stats() ReceiverStats {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	s := r.stats
 	s.WaitingForIDR = r.waitingIDR
 	return s

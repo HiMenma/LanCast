@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -14,15 +15,15 @@ import (
 
 // D3D11 / DXGI structures (x64 offsets match docs/research/win-com-vtable-ref.md).
 type D3D11Texture2DDesc struct {
-	Width, Height       uint32
+	Width, Height        uint32
 	MipLevels, ArraySize uint32
-	Format              uint32
-	SampleCount         uint32
-	SampleQuality       uint32
-	Usage               uint32
-	BindFlags           uint32
-	CPUAccessFlags      uint32
-	MiscFlags           uint32
+	Format               uint32
+	SampleCount          uint32
+	SampleQuality        uint32
+	Usage                uint32
+	BindFlags            uint32
+	CPUAccessFlags       uint32
+	MiscFlags            uint32
 }
 
 type D3D11BufferDesc struct {
@@ -43,11 +44,11 @@ type D3D11SamplerDesc struct {
 }
 
 type D3D11ShaderResourceViewDesc struct {
-	Format        uint32
-	ViewDimension uint32
+	Format          uint32
+	ViewDimension   uint32
 	MostDetailedMip uint32
-	MipLevels     uint32
-	_             [4]uint32
+	MipLevels       uint32
+	_               [4]uint32
 }
 
 type DXGI_SWAP_CHAIN_DESC1 struct {
@@ -72,76 +73,77 @@ type D3D11MappedSubresource struct {
 
 // GUIDs.
 var (
-	iidID3D10Multithread   = guidFromStr("9b7e4e00-342c-4106-a19f-4f2704f689f0")
-	iidIDXGIDevice         = guidFromStr("54ec77fa-1377-44e6-8c32-88fd5f44c84c")
-	iidIDXGIFactory2       = guidFromStr("50c83a1c-e072-4c48-87b0-3630fa36a6d0")
-	iidIDXGISwapChain2     = guidFromStr("a8be2ac4-199f-4946-b331-79599fb98de7")
-	iidID3D11Texture2D     = guidFromStr("6f15aaf2-d208-4e89-9ab4-489535d34f9c")
-	iidID3D11RenderTargetView = guidFromStr("dfdba067-0b8d-4865-875b-d7b4516cc164")
+	iidID3D10Multithread        = guidFromStr("9b7e4e00-342c-4106-a19f-4f2704f689f0")
+	iidIDXGIDevice              = guidFromStr("54ec77fa-1377-44e6-8c32-88fd5f44c84c")
+	iidIDXGIFactory2            = guidFromStr("50c83a1c-e072-4c48-87b0-3630fa36a6d0")
+	iidIDXGISwapChain2          = guidFromStr("a8be2ac4-199f-4946-b331-79599fb98de7")
+	iidID3D11Texture2D          = guidFromStr("6f15aaf2-d208-4e89-9ab4-489535d34f9c")
+	iidID3D11RenderTargetView   = guidFromStr("dfdba067-0b8d-4865-875b-d7b4516cc164")
 	iidID3D11ShaderResourceView = guidFromStr("b0e06fe0-8192-4e1a-b1ca-36d7414710b2")
 )
 
 const (
-	dxgiFormatR8UNORM       = 61
-	dxgiFormatR8G8UNORM     = 49
-	dxgiFormatNV12          = 103
-	dxgiFormatBGRA8UNORM    = 87
-	dxgiSwapEffectFlipDiscard = 4
-	dxgiSwapChainFlagWaitable = 0x40
+	dxgiFormatR8UNORM             = 61
+	dxgiFormatR8G8UNORM           = 49
+	dxgiFormatNV12                = 103
+	dxgiFormatBGRA8UNORM          = 87
+	dxgiSwapEffectFlipDiscard     = 4
+	dxgiSwapChainFlagWaitable     = 0x40
 	dxgiSwapChainFlagAllowTearing = 0x800
-	dxgiPresentAllowTearing = 0x200
-	dxgiUsageRenderTarget   = 0x20
-	dxgiMwaNoAltEnter       = 2
-	d3d11BindShaderResource = 0x8
-	d3d11BindRenderTarget   = 0x20
-	d3d11BindConstantBuffer = 0x4
-	d3d11UsageDefault       = 0
-	d3d11UsageStaging       = 3
-	d3d11CpuAccessRead      = 0x20000
-	d3d11MapRead            = 1
-	d3d11MapWriteDiscard    = 4
-	d3d11MapWrite           = 2
-	d3d11CpuAccessWrite     = 0x10000
-	d3d11SrvDimensionTexture2D = 4
-	d3d11FilterMinMagMipLinear = 21
-	d3d11TextureAddressClamp   = 3
-	d3d11ComparisonNever       = 1
+	dxgiPresentAllowTearing       = 0x200
+	dxgiUsageRenderTarget         = 0x20
+	dxgiMwaNoAltEnter             = 2
+	d3d11BindShaderResource       = 0x8
+	d3d11BindRenderTarget         = 0x20
+	d3d11BindConstantBuffer       = 0x4
+	d3d11UsageDefault             = 0
+	d3d11UsageStaging             = 3
+	d3d11CpuAccessRead            = 0x20000
+	d3d11MapRead                  = 1
+	d3d11MapWriteDiscard          = 4
+	d3d11MapWrite                 = 2
+	d3d11CpuAccessWrite           = 0x10000
+	d3d11SrvDimensionTexture2D    = 4
+	d3d11FilterMinMagMipLinear    = 21
+	d3d11TextureAddressClamp      = 3
+	d3d11ComparisonNever          = 1
 )
 
 // Renderer owns the D3D11 device, flip-model swap chain and Mitchell shader.
 type Renderer struct {
-	Dev         uintptr // ID3D11Device
-	Ctx         uintptr // ID3D11DeviceContext
-	Swap        uintptr // IDXGISwapChain1
-	Swap2       uintptr // IDXGISwapChain2
-	WaitHandle  uintptr
-	BackTex     uintptr
-	RTV         uintptr
-	VS          uintptr
-	PS          uintptr
-	Sampler     uintptr
-	CB          uintptr
-	Tex         uintptr // NV12 texture (DEFAULT, shader resource, GPU decoder path)
-	SRVY        uintptr // NV12 plane 0 (R8_UNORM) SRV
-	SRVUV       uintptr // NV12 plane 1 (R8G8_UNORM) SRV
-	CPUY        uintptr // R8_UNORM texture for CPU uploads
-	CPUUV       uintptr // R8G8_UNORM texture for CPU uploads
-	SRVCPUY     uintptr
-	SRVCPUUV    uintptr
-	ActiveSRVY  uintptr
-	ActiveSRVUV uintptr
-	UsingNV12   bool
-	Staging     uintptr
-	StagingW    int
-	StagingH    int
-	Width       int
-	Height      int
-	SrcW        int
-	SrcH        int
-	TexW        int
-	TexH        int
-	Tearing     bool
-	FrameCount  uint64
+	ctxMu        sync.Mutex
+	Dev          uintptr // ID3D11Device
+	Ctx          uintptr // ID3D11DeviceContext
+	Swap         uintptr // IDXGISwapChain1
+	Swap2        uintptr // IDXGISwapChain2
+	WaitHandle   uintptr
+	BackTex      uintptr
+	RTV          uintptr
+	VS           uintptr
+	PS           uintptr
+	Sampler      uintptr
+	CB           uintptr
+	Tex          uintptr // NV12 texture (DEFAULT, shader resource, GPU decoder path)
+	SRVY         uintptr // NV12 plane 0 (R8_UNORM) SRV
+	SRVUV        uintptr // NV12 plane 1 (R8G8_UNORM) SRV
+	CPUY         uintptr // R8_UNORM texture for CPU uploads
+	CPUUV        uintptr // R8G8_UNORM texture for CPU uploads
+	SRVCPUY      uintptr
+	SRVCPUUV     uintptr
+	ActiveSRVY   uintptr
+	ActiveSRVUV  uintptr
+	UsingNV12    bool
+	Staging      uintptr
+	StagingW     int
+	StagingH     int
+	Width        int
+	Height       int
+	SrcW         int
+	SrcH         int
+	TexW         int
+	TexH         int
+	Tearing      bool
+	FrameCount   uint64
 	PresentCount uint64
 }
 
@@ -155,7 +157,7 @@ func NewRenderer(hwnd uintptr, width, height int, tearing bool) (*Renderer, erro
 		return nil, err
 	}
 	r1, _, _ := syscall.SyscallN(procCreateDevice,
-		0, 1 /*HARDWARE*/, 0, 0x20 /*BGRA_SUPPORT*/, 0, 0, 7 /*SDK_VERSION*/,
+		0, 1 /*HARDWARE*/, 0, 0x20 /*BGRA_SUPPORT*/, 0, 0, 7, /*SDK_VERSION*/
 		uintptr(unsafe.Pointer(&dev)), uintptr(unsafe.Pointer(&fl)), uintptr(unsafe.Pointer(&ctx)))
 	if hrFailed(r1) {
 		return nil, fmt.Errorf("D3D11CreateDevice hr=0x%08x", uint32(int32(r1)))
@@ -191,14 +193,14 @@ func NewRenderer(hwnd uintptr, width, height int, tearing bool) (*Renderer, erro
 	comCall(factory, 8, hwnd, dxgiMwaNoAltEnter)
 
 	desc := DXGI_SWAP_CHAIN_DESC1{
-		Width:         uint32(width),
-		Height:        uint32(height),
-		Format:        dxgiFormatBGRA8UNORM,
-		SampleCount:   1,
-		BufferUsage:   dxgiUsageRenderTarget,
-		BufferCount:   2,
-		SwapEffect:    dxgiSwapEffectFlipDiscard,
-		Flags:         dxgiSwapChainFlagWaitable,
+		Width:       uint32(width),
+		Height:      uint32(height),
+		Format:      dxgiFormatBGRA8UNORM,
+		SampleCount: 1,
+		BufferUsage: dxgiUsageRenderTarget,
+		BufferCount: 2,
+		SwapEffect:  dxgiSwapEffectFlipDiscard,
+		Flags:       dxgiSwapChainFlagWaitable,
 	}
 	if tearing {
 		desc.Flags |= dxgiSwapChainFlagAllowTearing
@@ -217,7 +219,7 @@ func NewRenderer(hwnd uintptr, width, height int, tearing bool) (*Renderer, erro
 		return nil, hresultErr("QI IDXGISwapChain2", hr)
 	}
 	r.Swap2 = swap2
-	comCallHR(swap2, 31, 1) // SetMaximumFrameLatency(1)
+	comCallHR(swap2, 31, 1)  // SetMaximumFrameLatency(1)
 	wh := comCall(swap2, 33) // GetFrameLatencyWaitableObject
 	r.WaitHandle = wh
 	if wh == 0 {
@@ -397,6 +399,8 @@ func (r *Renderer) SetSource(srcW, srcH int) error {
 // UploadNV12 uploads tightly packed NV12 planes (Y: srcW x srcH, UV:
 // srcW x srcH/2 bytes) into the CPU Y/UV textures and selects them for render.
 func (r *Renderer) UploadNV12(y, uv []byte, srcW, srcH int) error {
+	r.ctxMu.Lock()
+	defer r.ctxMu.Unlock()
 	if r.Tex == 0 || r.TexW != srcW || r.TexH != srcH || r.CPUY == 0 {
 		if err := r.SetSource(srcW, srcH); err != nil {
 			return err
@@ -466,6 +470,8 @@ func (r *Renderer) RenderExternal(srvY, srvUV uintptr, srcW, srcH, texW, texH in
 }
 
 func (r *Renderer) renderCore(srvY, srvUV uintptr, srcW, srcH, texW, texH int, snapshotPath string) error {
+	r.ctxMu.Lock()
+	defer r.ctxMu.Unlock()
 	if srvY == 0 || srvUV == 0 || srcW <= 0 || srcH <= 0 {
 		return fmt.Errorf("renderer: no source texture")
 	}
@@ -505,9 +511,9 @@ func (r *Renderer) renderCore(srvY, srvUV uintptr, srcW, srcH, texW, texH int, s
 	}
 	comCall(r.Ctx, 16, 0, 1, uintptr(unsafe.Pointer(&r.CB))) // PSSetConstantBuffers
 	srvs := [2]uintptr{srvY, srvUV}
-	comCall(r.Ctx, 8, 0, 2, uintptr(unsafe.Pointer(&srvs[0]))) // PSSetShaderResources
+	comCall(r.Ctx, 8, 0, 2, uintptr(unsafe.Pointer(&srvs[0])))    // PSSetShaderResources
 	comCall(r.Ctx, 10, 0, 1, uintptr(unsafe.Pointer(&r.Sampler))) // PSSetSamplers
-	comCall(r.Ctx, 13, 3, 0)                                    // Draw(3, 0)
+	comCall(r.Ctx, 13, 3, 0)                                      // Draw(3, 0)
 	r.FrameCount++
 
 	var snapErr error
@@ -573,8 +579,7 @@ func (r *Renderer) captureBackbuffer(path string) error {
 	binary.LittleEndian.PutUint32(out[30:34], 0) // BI_RGB
 	binary.LittleEndian.PutUint32(out[34:38], uint32(rowBytes*r.Height))
 	for row := 0; row < r.Height; row++ {
-		src := unsafe.Slice((*byte)(unsafe.Pointer(mapped.Data+uintptr(row)*uintptr(mapped.RowPitch))), rowBytes)
-		copy(out[54+row*rowBytes:54+(row+1)*rowBytes], src)
+		readMem(mapped.Data+uintptr(row)*uintptr(mapped.RowPitch), unsafe.Pointer(&out[54+row*rowBytes]), rowBytes)
 	}
 	return os.WriteFile(path, out, 0o644)
 }

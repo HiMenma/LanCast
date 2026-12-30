@@ -120,14 +120,16 @@ func compileShader(dev uintptr, src, entry, target string, isVertex bool) (uintp
 	if hrFailed(hr) {
 		msg := ""
 		if errBlob != 0 {
-			ptr := comCall(errBlob, 3) // ID3D10Blob::GetBufferPointer
+			ptr := comCall(errBlob, 3)  // ID3D10Blob::GetBufferPointer
 			size := comCall(errBlob, 4) // GetBufferSize
 			if ptr != 0 && size > 0 {
 				n := int(size)
 				if n > 2048 {
 					n = 2048
 				}
-				msg = string(unsafe.Slice((*byte)(unsafe.Pointer(ptr)), n))
+				b := make([]byte, n)
+				readMem(ptr, unsafe.Pointer(&b[0]), n)
+				msg = string(b)
 			}
 			comRelease(errBlob)
 		}

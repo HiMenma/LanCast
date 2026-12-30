@@ -10,9 +10,9 @@ type ServerOptions struct {
 	UDPPort       int
 	DiscoveryPort int
 	Fullscreen    bool
-	DecoderPref   string
+	DecoderPref   string // auto|mf|ffmpeg
 	FFmpegPath    string
-	CodecPref     string
+	CodecPref     string // auto|h264|hevc
 	Pin           string
 	AutoAccept    bool
 	RequirePair   bool
@@ -20,10 +20,5 @@ type ServerOptions struct {
 	StatsPath     string
 	LogPath       string
 	Tearing       bool
-}
-
-// RunServer is implemented in server_impl.go (placeholder until wired).
-func RunServer(opts ServerOptions) int {
-	_ = opts
-	return 1
+	ExitAfter     time.Duration
 }

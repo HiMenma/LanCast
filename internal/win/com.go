@@ -55,19 +55,19 @@ var (
 	mfplat      = syscall.NewLazyDLL("mfplat.dll")
 	d3dcompiler = syscall.NewLazyDLL("d3dcompiler_47.dll")
 
-	procCoInitializeEx     = ole32.NewProc("CoInitializeEx")
-	procCoUninitialize     = ole32.NewProc("CoUninitialize")
-	procCoCreateInstance   = ole32.NewProc("CoCreateInstance")
-	procCoTaskMemFree      = ole32.NewProc("CoTaskMemFree")
-	procCoTaskMemAlloc     = ole32.NewProc("CoTaskMemAlloc")
-	procGetModuleHandleW   = kernel32.NewProc("GetModuleHandleW")
-	procGetCurrentProcessId = kernel32.NewProc("GetCurrentProcessId")
+	procCoInitializeEx       = ole32.NewProc("CoInitializeEx")
+	procCoUninitialize       = ole32.NewProc("CoUninitialize")
+	procCoCreateInstance     = ole32.NewProc("CoCreateInstance")
+	procCoTaskMemFree        = ole32.NewProc("CoTaskMemFree")
+	procCoTaskMemAlloc       = ole32.NewProc("CoTaskMemAlloc")
+	procGetModuleHandleW     = kernel32.NewProc("GetModuleHandleW")
+	procGetCurrentProcessId  = kernel32.NewProc("GetCurrentProcessId")
 	procProcessIdToSessionId = kernel32.NewProc("ProcessIdToSessionId")
-	procWaitForSingleObject = kernel32.NewProc("WaitForSingleObject")
-	procCloseHandle        = kernel32.NewProc("CloseHandle")
-	procLoadLibraryW       = kernel32.NewProc("LoadLibraryW")
-	procFreeLibrary        = kernel32.NewProc("FreeLibrary")
-	procGetProcAddress     = kernel32.NewProc("GetProcAddress")
+	procWaitForSingleObject  = kernel32.NewProc("WaitForSingleObject")
+	procCloseHandle          = kernel32.NewProc("CloseHandle")
+	procLoadLibraryW         = kernel32.NewProc("LoadLibraryW")
+	procFreeLibrary          = kernel32.NewProc("FreeLibrary")
+	procGetProcAddress       = kernel32.NewProc("GetProcAddress")
 )
 
 const (
@@ -102,17 +102,29 @@ func coTaskMemFree(p uintptr) {
 	}
 }
 
+var procRtlMoveMemory = syscall.NewLazyDLL("kernel32.dll").NewProc("RtlMoveMemory")
+
+// readMem copies n bytes from native address src into Go memory at dstPtr.
+// Passing dstPtr (a uintptr of a Go variable) via SyscallN avoids uintptr->Pointer
+// conversions so go vet (unsafeptr) stays clean on pure-Go COM code.
+func readMem(src uintptr, dstPtr unsafe.Pointer, n int) {
+	procRtlMoveMemory.Call(uintptr(dstPtr), src, uintptr(n))
+}
+
 // comCall invokes vtable slot on a COM object pointer.
 // The first argument passed to SyscallN is the object pointer itself.
+//
 //go:uintptrescapes
 func comCall(obj uintptr, slot int, args ...uintptr) uintptr {
-	vtbl := *(*uintptr)(unsafe.Pointer(obj))
-	fn := *(*uintptr)(unsafe.Pointer(vtbl + uintptr(slot)*8))
+	var vtbl, fn uintptr
+	readMem(obj, unsafe.Pointer(&vtbl), 8)
+	readMem(vtbl+uintptr(slot)*8, unsafe.Pointer(&fn), 8)
 	r1, _, _ := syscall.SyscallN(fn, append([]uintptr{obj}, args...)...)
 	return r1
 }
 
 // comCallHR is comCall returning an HRESULT.
+//
 //go:uintptrescapes
 func comCallHR(obj uintptr, slot int, args ...uintptr) int32 {
 	return int32(comCall(obj, slot, args...))
@@ -133,6 +145,7 @@ func comRelease(obj uintptr) {
 }
 
 // comQI calls QueryInterface and returns the interface pointer and HRESULT.
+//
 //go:uintptrescapes
 func comQI(obj uintptr, iid *GUID) (uintptr, int32) {
 	var out uintptr
@@ -141,24 +154,28 @@ func comQI(obj uintptr, iid *GUID) (uintptr, int32) {
 }
 
 // comSetUINT32 calls IMFAttributes::SetUINT32 (slot 21).
+//
 //go:uintptrescapes
 func comSetUINT32(obj uintptr, key *GUID, v uint32) int32 {
 	return comCallHR(obj, 21, guidPtr(key), uintptr(v))
 }
 
 // comSetUINT64 calls IMFAttributes::SetUINT64 (slot 22).
+//
 //go:uintptrescapes
 func comSetUINT64(obj uintptr, key *GUID, v uint64) int32 {
 	return comCallHR(obj, 22, guidPtr(key), uintptr(v))
 }
 
 // comSetGUID calls IMFAttributes::SetGUID (slot 24).
+//
 //go:uintptrescapes
 func comSetGUID(obj uintptr, key *GUID, val *GUID) int32 {
 	return comCallHR(obj, 24, guidPtr(key), guidPtr(val))
 }
 
 // comGetUINT32 calls IMFAttributes::GetUINT32 (slot 7).
+//
 //go:uintptrescapes
 func comGetUINT32(obj uintptr, key *GUID) (uint32, int32) {
 	var v uint32
@@ -167,6 +184,7 @@ func comGetUINT32(obj uintptr, key *GUID) (uint32, int32) {
 }
 
 // comGetGUID calls IMFAttributes::GetGUID (slot 10).
+//
 //go:uintptrescapes
 func comGetGUID(obj uintptr, key *GUID) (GUID, int32) {
 	var g GUID
@@ -175,6 +193,7 @@ func comGetGUID(obj uintptr, key *GUID) (GUID, int32) {
 }
 
 // comGetUINT64 calls IMFAttributes::GetUINT64 (slot 8).
+//
 //go:uintptrescapes
 func comGetUINT64(obj uintptr, key *GUID) (uint64, int32) {
 	var v uint64

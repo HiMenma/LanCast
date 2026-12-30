@@ -7,14 +7,14 @@ import "time"
 // smoothedBitrate*1.25) with a 64 KiB bucket; in addition, any single frame
 // burst is spread over at most MaxBurst (4 ms).
 type Pacer struct {
-	BitrateBps    float64 // configured encoder bitrate
-	SmoothedBps   float64 // measured recent send rate (EWMA)
-	BucketBytes   float64
-	BucketCap     float64
-	MaxBurst      time.Duration
-	lastRefill    time.Time
-	initialized   bool
-	PacketBytes   float64
+	BitrateBps  float64 // configured encoder bitrate
+	SmoothedBps float64 // measured recent send rate (EWMA)
+	BucketBytes float64
+	BucketCap   float64
+	MaxBurst    time.Duration
+	lastRefill  time.Time
+	initialized bool
+	PacketBytes float64
 }
 
 // NewPacer returns a pacer with the DESIGN.md defaults.
