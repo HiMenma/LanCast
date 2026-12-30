@@ -1,0 +1,67 @@
+{
+  "bmp": "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/docs/verification/snap_win_h264.bmp",
+  "width": 3840,
+  "height": 2160,
+  "mode": "pattern",
+  "expected_letterbox_px": 251.71,
+  "expected_topbottom_px": 0.0,
+  "left_bar_mean_rgb": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "left_bar_max": 0,
+  "right_bar_mean_rgb": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "right_bar_max": 0,
+  "aspect_ratio_error": 0.0,
+  "left_edge_x": 251,
+  "right_edge_x": 3587,
+  "pillarbox_symmetry_diff_px": 1,
+  "six_square_center_means": [
+    [
+      255.0,
+      255.0,
+      255.0
+    ],
+    [
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      254.9,
+      37.7,
+      0.9
+    ],
+    [
+      0.0,
+      205.0,
+      1.0
+    ],
+    [
+      3.3,
+      49.9,
+      255.0
+    ],
+    [
+      145.2,
+      145.2,
+      145.2
+    ]
+  ],
+  "red_square_measured_width_px": 195,
+  "red_square_expected_width_px": 195.1,
+  "right_white_marker_max_r": 255,
+  "bottom_white_marker_max_r": 255,
+  "errors": [],
+  "stats_samples": 12,
+  "steady_decodeFps_mean": 57.0,
+  "steady_decodeFps_min": 52.01,
+  "laninput_before_pid": 4932,
+  "laninput_after_pid": 4932,
+  "pass": true
+}

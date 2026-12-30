@@ -105,3 +105,11 @@ DECODE SELFTEST OK path=mf-h264-dxva burstOut=164 pacedOut=298 pacedFps=59.8 dec
 
 **Milestone 0 最终定稿**：Windows `auto` 默认 = **H.264 High + MF MFT（DXVA GPU 路径）**；HEVC 仅在用户手动选择
 `--codec hevc`/`--decoder ffmpeg` 时走 FFmpeg 管道后端（延迟 ~123ms，见第 3 节，不作为默认）。Mac→Mac 默认 HEVC（两端 VT 硬解）。
+
+### 补充：ICodecAPI 低延迟参数类型与端到端最终验证（实测定稿）
+- Windows 自带 H.264 MFT 的 `CODECAPI_AVLowLatencyMode` 不接受 `VT_BOOL`（返回 `0x80070057 E_INVALIDARG`），必须传 **`VARIANT{vt: VT_UI4, ulVal: 1}`**；传对之后 `drainOutput` 才不再按 16 帧 look-ahead 攒批，`decodeFps` 从 ~30 提升到 **58~60 fps**。
+- Mac 发送端软件管线最终实测（M3 → win-ai，H.264 High + MF DXVA，Wi-Fi）：
+  - 测试图案窗口采集（`--source patternWindow`，25 秒连续推流）：稳态 `decodeFps` 均值 **57.0 fps**，`pipelineP50Ms` **~22 ms**、`pipelineP95Ms` **~25 ms**；1920×1080 / 3840×2160 backbuffer 黑边 RGB 均值 **0.0 / 最大 0**，左右对称误差 **1 px**。
+  - 真实桌面 SCK 采集（3420×2214 → 3840×2160）：解码 **58.0 fps**、`pipelineP50Ms` **22.1 ms**（亮屏有内容更新时；静态桌面 SCK 自动降帧到 ~30 fps 属系统行为）。
+- 颜色链路踩坑记录（实测根因）：SCK 采集只设 `colorMatrix = ITU_R_709_2` 而不设 `colorSpaceName = CGColorSpace.sRGB` 时，输出的是 **Display P3 原色分量按 709 系数直接编码的 YUV**（纯红实测 YUV `(101,98,205)` 而非 `(63,102,240)`）；必须两者同时设置，红/绿/蓝/灰方块在 4K backbuffer 实测全部回到正确色值。
+- `win-ai` 未安装微软 HEVC 视频扩展（MF HEVC `CoCreateInstance` 返回 `0x80040154 REGDB_E_CLASSNOTREG`），故 Windows 端 HEVC 只能走 FFmpeg 管道后端（本机实测解码吞吐 ~4 fps 级别、延迟高），再次印证 Mac→Win 默认 H.264 High + MF MFT 的必要性。
