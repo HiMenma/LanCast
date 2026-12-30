@@ -452,18 +452,28 @@ func (r *Renderer) Viewport() scale.Viewport {
 	return scale.AspectFit(r.SrcW, r.SrcH, r.Width, r.Height)
 }
 
-// Render draws the current NV12 texture into the backbuffer. If snapshotPath
-// is non-empty the backbuffer is copied to a staging texture and written as a
-// top-down 32-bit BMP before Present.
+// Render draws the currently selected textures into the backbuffer. If
+// snapshotPath is non-empty the backbuffer is copied to a staging texture and
+// written as a top-down 32-bit BMP before Present.
 func (r *Renderer) Render(snapshotPath string) error {
-	if r.Tex == 0 {
+	return r.renderCore(r.ActiveSRVY, r.ActiveSRVUV, r.SrcW, r.SrcH, r.TexW, r.TexH, snapshotPath)
+}
+
+// RenderExternal renders using caller-supplied plane SRVs (e.g. a decoder's
+// NV12 texture pool slot) with the given visible and texture dimensions.
+func (r *Renderer) RenderExternal(srvY, srvUV uintptr, srcW, srcH, texW, texH int, snapshotPath string) error {
+	return r.renderCore(srvY, srvUV, srcW, srcH, texW, texH, snapshotPath)
+}
+
+func (r *Renderer) renderCore(srvY, srvUV uintptr, srcW, srcH, texW, texH int, snapshotPath string) error {
+	if srvY == 0 || srvUV == 0 || srcW <= 0 || srcH <= 0 {
 		return fmt.Errorf("renderer: no source texture")
 	}
 	// Wait for the flip-model frame latency object (1 in flight).
 	if r.WaitHandle != 0 {
 		WaitForObject(r.WaitHandle, 100)
 	}
-	vp := r.Viewport()
+	vp := scale.AspectFit(srcW, srcH, r.Width, r.Height)
 	// Render target + pure black clear.
 	comCall(r.Ctx, 33, 1, uintptr(unsafe.Pointer(&r.RTV)), 0)
 	clearColor := [4]float32{0, 0, 0, 1}
@@ -483,10 +493,10 @@ func (r *Renderer) Render(snapshotPath string) error {
 	comCall(r.Ctx, 24, 4) // TRIANGLELIST
 
 	// Update constant buffer.
-	maxU, maxV := scale.ChromaClamp(r.SrcW, r.SrcH, r.TexW, r.TexH)
+	maxU, maxV := scale.ChromaClamp(srcW, srcH, texW, texH)
 	params := [8]float32{
-		float32(r.SrcW), float32(r.SrcH), float32(r.TexW), float32(r.TexH),
-		float32(maxU), float32(maxV), 0.5 / float32(r.SrcW), 0,
+		float32(srcW), float32(srcH), float32(texW), float32(texH),
+		float32(maxU), float32(maxV), 0.5 / float32(srcW), 0,
 	}
 	// Upload constants via UpdateSubresource (DEFAULT constant buffer).
 	hr := comCallHR(r.Ctx, 48, r.CB, 0, 0, uintptr(unsafe.Pointer(&params[0])), 0, 0)
@@ -494,7 +504,7 @@ func (r *Renderer) Render(snapshotPath string) error {
 		return hresultErr("UpdateSubresource(CB)", hr)
 	}
 	comCall(r.Ctx, 16, 0, 1, uintptr(unsafe.Pointer(&r.CB))) // PSSetConstantBuffers
-	srvs := [2]uintptr{r.ActiveSRVY, r.ActiveSRVUV}
+	srvs := [2]uintptr{srvY, srvUV}
 	comCall(r.Ctx, 8, 0, 2, uintptr(unsafe.Pointer(&srvs[0]))) // PSSetShaderResources
 	comCall(r.Ctx, 10, 0, 1, uintptr(unsafe.Pointer(&r.Sampler))) // PSSetSamplers
 	comCall(r.Ctx, 13, 3, 0)                                    // Draw(3, 0)

@@ -76,6 +76,32 @@ P95 包含测试结束 drain 阶段的等待（1.5s），不具参考意义；�
 3. Mac 端 HEVC 编码延迟更低，但为了 Windows 端 4K60 低延迟闭环，Mac→Windows 默认走 H.264 High；
    Mac→Mac 默认走 HEVC（两端都是 VT 硬解，延迟最低）。
 
-## 4. Windows MF MFT 解码基准（H.264 High）
+## 4. Windows MF MFT 解码基准（H.264 High，win-ai 真机实测）
 
-（在 `internal/win` MF 后端实现后补充实测：每帧延迟 P50/P95、10 秒持续解码 FPS、输出是 GPU `IMFDXGIBuffer` 还是 CPU NV12。）
+实现：`internal/win/decoder_mf.go`（纯 Go COM，`CoCreateInstance(CLSID_CMSH264DecoderMFT)` → `SetInputType` →
+`MFCreateDXGIDeviceManager` + `SetD3DManager` → `SetOutputType(NV12)` → `MF_TRANSFORM_ASYNC_UNLOCK` +
+`CODECAPI_AVLowLatencyMode`）。测试命令（经 Session 1 计划任务运行）：
+
+```
+receiver.exe --self-test-decode C:\Users\Menma\AppData\Local\LanCast\bench\h264.annexb ^
+  --selftest-codec h264 --decoder mf --src-w 3420 --src-h 2214 --snapshot-path data\snap_decode.bmp
+```
+
+实测输出：
+```
+stream h264.annexb: 180 access units, codec=h264 decoder=mf
+burst: 180 in -> 164 out in 0.480s (341.4 fps)
+paced: 300 in -> 298 out in 4.984s (59.8 fps)
+DECODE SELFTEST OK path=mf-h264-dxva burstOut=164 pacedOut=298 pacedFps=59.8 decodeMsAvg=2.67 p95=4.63
+```
+
+| 指标 | 实测值 |
+|---|---:|
+| 解码路径 | **`mf-h264-dxva`**（输出 `IMFDXGIBuffer` → `CopySubresourceRegion` 到自有 NV12 纹理池） |
+| 突发吞吐（180 帧连喂） | 341 fps（尾部 16 帧仍在 MFT 异步队列中，非实时场景） |
+| 60fps 实时喂 300 帧（5s） | 产出 298 帧 = **59.8 fps**（末尾 2 帧在流水线内） |
+| 单帧 `Decode` 调用耗时 | 平均 **2.67 ms**，P95 **4.63 ms** |
+| 渲染 | `snap_decode.png` 经 Read 看图：颜色/几何/黑边正常，MF DXVA 路径解码正确 |
+
+**Milestone 0 最终定稿**：Windows `auto` 默认 = **H.264 High + MF MFT（DXVA GPU 路径）**；HEVC 仅在用户手动选择
+`--codec hevc`/`--decoder ffmpeg` 时走 FFmpeg 管道后端（延迟 ~123ms，见第 3 节，不作为默认）。Mac→Mac 默认 HEVC（两端 VT 硬解）。

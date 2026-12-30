@@ -34,6 +34,8 @@ func main() {
 
 	var (
 		selfTestUI    = flag.Bool("self-test-ui", false, "render built-in test pattern and snapshot without network")
+		selfTestDecode = flag.String("self-test-decode", "", "decode benchmark: path to Annex B stream file")
+		selftestCodec = flag.String("selftest-codec", "h264", "codec of --self-test-decode stream: h264|hevc")
 		fullscreen    = flag.Bool("fullscreen", true, "fullscreen on the target monitor")
 		windowed      = flag.Bool("windowed", false, "windowed mode")
 		srcW          = flag.Int("src-w", 3420, "synthetic source width for self-test")
@@ -60,6 +62,21 @@ func main() {
 	_ = rendererMode
 	_ = hideHud
 	_ = listen
+
+	if *selfTestDecode != "" {
+		code := win.RunSelfTestDecode(win.DecodeSelfTestOptions{
+			File:         *selfTestDecode,
+			Codec:        *selftestCodec,
+			Decoder:      *decoder,
+			FFmpegPath:   *ffmpegPath,
+			SrcW:         *srcW,
+			SrcH:         *srcH,
+			SnapshotPath: *snapshotPath,
+			StatsPath:    *statsPath,
+			LogPath:      *logPath,
+		})
+		os.Exit(code)
+	}
 
 	if *selfTestUI {
 		if *snapshotPath == "" {

@@ -10,6 +10,9 @@ type DecodedFrame struct {
 	// TexNV12 is an ID3D11Texture2D* (NV12) on Windows. It is valid until
 	// Release is called.
 	TexNV12 unsafe.Pointer
+	// SRVY / SRVUV are D3D11 shader resource views (plane 0 R8, plane 1 R8G8)
+	// for the decoded texture when IsGPU is true.
+	SRVY, SRVUV uintptr
 	// Width/Height are the visible (cropped) display dimensions.
 	Width, Height int
 	// TexW/TexH are the full texture dimensions (may be larger due to
