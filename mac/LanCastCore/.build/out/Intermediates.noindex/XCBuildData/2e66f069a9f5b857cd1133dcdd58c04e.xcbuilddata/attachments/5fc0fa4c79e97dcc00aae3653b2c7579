@@ -1,0 +1,39 @@
+{
+  "" : {
+    "diagnostics" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/LanCastCoreTests-primary.dia",
+    "emit-module-dependencies" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/LanCastCoreTests-primary-emit-module.d",
+    "emit-module-diagnostics" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/LanCastCoreTests-primary-emit-module.dia",
+    "pch" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/LanCastCoreTests-primary-Bridging-header.pch",
+    "swift-dependencies" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/LanCastCoreTests-primary.swiftdeps"
+  },
+  "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/DerivedSources/resource_bundle_accessor.swift" : {
+    "const-values" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/resource_bundle_accessor.swiftconstvalues",
+    "dependencies" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/resource_bundle_accessor.d",
+    "diagnostics" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/resource_bundle_accessor.dia",
+    "index-unit-output-path" : "/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/resource_bundle_accessor.o",
+    "llvm-bc" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/resource_bundle_accessor.bc",
+    "object" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/resource_bundle_accessor.o",
+    "swift-dependencies" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/resource_bundle_accessor.swiftdeps",
+    "swiftmodule" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/resource_bundle_accessor~partial.swiftmodule"
+  },
+  "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/DerivedSources/test_entry_point.swift" : {
+    "const-values" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/test_entry_point.swiftconstvalues",
+    "dependencies" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/test_entry_point.d",
+    "diagnostics" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/test_entry_point.dia",
+    "index-unit-output-path" : "/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/test_entry_point.o",
+    "llvm-bc" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/test_entry_point.bc",
+    "object" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/test_entry_point.o",
+    "swift-dependencies" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/test_entry_point.swiftdeps",
+    "swiftmodule" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/test_entry_point~partial.swiftmodule"
+  },
+  "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/Tests/LanCastCoreTests/GoldenVectorTests.swift" : {
+    "const-values" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/GoldenVectorTests.swiftconstvalues",
+    "dependencies" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/GoldenVectorTests.d",
+    "diagnostics" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/GoldenVectorTests.dia",
+    "index-unit-output-path" : "/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/GoldenVectorTests.o",
+    "llvm-bc" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/GoldenVectorTests.bc",
+    "object" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/GoldenVectorTests.o",
+    "swift-dependencies" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/GoldenVectorTests.swiftdeps",
+    "swiftmodule" : "/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool/mac/LanCastCore/.build/out/Intermediates.noindex/LanCastCore.build/Debug/LanCastCoreTests-p.build/Objects-normal/arm64/GoldenVectorTests~partial.swiftmodule"
+  }
+}
