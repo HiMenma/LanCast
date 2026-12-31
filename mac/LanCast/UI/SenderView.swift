@@ -6,29 +6,30 @@ struct SenderView: View {
 
     private var statsLine: String {
         guard model.isSending else {
-            return model.permissionGranted ? "选择设备后开始投屏" : "需要屏幕录制权限才能投出屏幕"
+            return model.permissionGranted ? String(localized: "Select a device to start casting")
+                : String(localized: "Screen Recording permission is required to cast")
         }
         let s = model.senderStats
         if case .failed(let msg) = model.senderState { return msg }
-        if case .needsPIN = model.senderState { return "等待输入接收端显示的 6 位配对码" }
-        if s.framesSent == 0 && s.state != "streaming" { return "正在连接 \(model.targetHost)…" }
-        return String(format: "%.0f FPS · %.1f Mbps · 编码 %.1f ms · RTT %.1f ms · 管线延迟 P50 %.0f ms",
+        if case .needsPIN = model.senderState { return String(localized: "Enter the 6-digit pairing code shown on the receiver") }
+        if s.framesSent == 0 && s.state != "streaming" { return String(format: String(localized: "Connecting to %@…"), model.targetHost) }
+        return String(format: String(localized: "%.0f FPS · %.1f Mbps · Encode %.1f ms · RTT %.1f ms · Pipeline P50 %.0f ms"),
                       s.txFps, s.txMbps, s.encodeMsAvg, s.rttMs, s.pipelineP50Ms)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // 1. Target devices
-            Text("目标设备")
+            Text("Target Device")
                 .font(Fonts.caption)
                 .foregroundStyle(theme.textSecondary)
                 .padding(.bottom, 6)
             deviceList
             HStack(spacing: 8) {
-                GlassTextField(placeholder: "输入接收端 IP，如 192.168.2.106",
+                GlassTextField(placeholder: String(localized: "Enter receiver IP, e.g. 192.168.2.106"),
                                text: Binding(get: { model.manualIP }, set: { model.manualIP = $0 }), theme: theme, width: 300)
-                GlassButton(title: "直连", theme: theme) { model.connectManual() }
-                Text("广播找不到设备时可手动直连")
+                GlassButton(title: String(localized: "Connect"), theme: theme) { model.connectManual() }
+                Text("Enter the IP manually if discovery finds no device")
                     .font(Fonts.caption)
                     .foregroundStyle(theme.textTertiary)
                     .lineLimit(1)
@@ -36,7 +37,7 @@ struct SenderView: View {
             .padding(.top, 4)
 
             // 2. Quality & codec
-            Text("画质与编码")
+            Text("Quality & Codec")
                 .font(Fonts.caption)
                 .foregroundStyle(theme.textSecondary)
                 .padding(.top, 18)
@@ -44,13 +45,13 @@ struct SenderView: View {
             HStack(spacing: 12) {
                 CapsuleSegmented(options: QualityTier.allCases.map { ($0, $0.title) },
                                  selection: Binding(get: { model.quality }, set: { model.quality = $0 }), theme: theme)
-                CapsuleSegmented(options: [("auto", "自动"), ("hevc", "HEVC"), ("h264", "H.264")],
+                CapsuleSegmented(options: [("auto", String(localized: "Auto")), ("hevc", "HEVC"), ("h264", "H.264")],
                                  selection: Binding(get: { model.codecPref }, set: { model.codecPref = $0 }), theme: theme)
                 Spacer(minLength: 0)
             }
 
             // 3. Capture source
-            Text("采集源")
+            Text("Capture Source")
                 .font(Fonts.caption)
                 .foregroundStyle(theme.textSecondary)
                 .padding(.top, 18)
@@ -66,13 +67,13 @@ struct SenderView: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                GlassButton(title: "系统选择器选屏", theme: theme) {
+                GlassButton(title: String(localized: "Choose with System Picker"), theme: theme) {
                     PickerCoordinator.shared.present()
                 }
                 Button {
                     model.captureMode = (model.captureMode == .testWindow) ? .display : .testWindow
                 } label: {
-                    GlassButtonLabel(title: model.captureMode == .testWindow ? "测试图案 ✓" : "测试图案",
+                    GlassButtonLabel(title: model.captureMode == .testWindow ? String(localized: "Test Pattern ✓") : String(localized: "Test Pattern"),
                                      theme: theme, prominent: model.captureMode == .testWindow)
                 }
                 .buttonStyle(PressScaleStyle())
@@ -84,10 +85,10 @@ struct SenderView: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(Fonts.row)
                         .foregroundStyle(theme.accent)
-                    Text("未授予屏幕录制权限")
+                    Text("Screen Recording Permission Not Granted")
                         .font(Fonts.caption)
                         .foregroundStyle(theme.accent)
-                    GlassButton(title: "去授权屏幕录制", theme: theme, prominent: true) {
+                    GlassButton(title: String(localized: "Grant Screen Recording"), theme: theme, prominent: true) {
                         CaptureController.requestScreenRecordingPermission()
                         CaptureController.openScreenRecordingSettings()
                     }
@@ -102,7 +103,7 @@ struct SenderView: View {
                 Button {
                     if model.isSending { model.stopSending() } else { model.startSending() }
                 } label: {
-                    Text(model.isSending ? "停止投屏" : "开始投屏")
+                    Text(model.isSending ? String(localized: "Stop Casting") : String(localized: "Start Casting"))
                         .font(Fonts.row)
                         .foregroundStyle(model.isSending ? theme.danger : (theme.isDark ? Color(red: 0.12, green: 0.09, blue: 0.05) : Color.white))
                         .frame(width: 170, height: 40)
@@ -130,9 +131,11 @@ struct SenderView: View {
 
     private var captureTitle: String {
         switch model.captureMode {
-        case .picker: return "系统选择器内容 (\(model.senderStats.host.isEmpty ? "屏幕/窗口" : "已选"))"
-        case .testWindow: return "内置测试图案窗口"
-        case .display: return model.selectedDisplay?.title ?? "选择显示器"
+        case .picker:
+            let kind = model.senderStats.host.isEmpty ? String(localized: "Screen/Window") : String(localized: "Selected")
+            return String(format: String(localized: "System Picker Content (%@)"), kind)
+        case .testWindow: return String(localized: "Built-in Test Pattern Window")
+        case .display: return model.selectedDisplay?.title ?? String(localized: "Select Display")
         }
     }
 
@@ -145,7 +148,7 @@ struct SenderView: View {
                             .font(Fonts.row)
                             .foregroundStyle(theme.textTertiary)
                             .frame(width: 24, height: 24)
-                        Text("正在搜索局域网设备… 也可以手动输入 IP 直连")
+                        Text("Searching for devices on the LAN… or enter an IP to connect manually")
                             .font(Fonts.caption)
                             .foregroundStyle(theme.textSecondary)
                         Spacer(minLength: 0)

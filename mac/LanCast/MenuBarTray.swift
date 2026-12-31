@@ -12,10 +12,10 @@ final class MenuBarTray: NSObject, NSMenuDelegate {
     let menu: NSMenu
     private let model: AppModel
     private let showWindow: () -> Void
-    private let statusMenuItem = NSMenuItem(title: "状态：未连接", action: nil, keyEquivalent: "")
-    private let toggleItem = NSMenuItem(title: "开始投屏", action: nil, keyEquivalent: "")
-    private let showItem = NSMenuItem(title: "显示主窗口", action: nil, keyEquivalent: "")
-    private let quitItem = NSMenuItem(title: "退出 LanCast", action: nil, keyEquivalent: "q")
+    private let statusMenuItem = NSMenuItem(title: String(localized: "Status: Not Connected"), action: nil, keyEquivalent: "")
+    private let toggleItem = NSMenuItem(title: String(localized: "Start Casting"), action: nil, keyEquivalent: "")
+    private let showItem = NSMenuItem(title: String(localized: "Show Main Window"), action: nil, keyEquivalent: "")
+    private let quitItem = NSMenuItem(title: String(localized: "Quit LanCast"), action: nil, keyEquivalent: "q")
     private var cancellables = Set<AnyCancellable>()
 
     init(model: AppModel, showWindow: @escaping () -> Void) {
@@ -34,7 +34,7 @@ final class MenuBarTray: NSObject, NSMenuDelegate {
             button.imagePosition = .imageOnly
             button.imageScaling = .scaleProportionallyDown
             button.toolTip = "LanCast"
-            button.setAccessibilityLabel("LanCast 菜单栏")
+            button.setAccessibilityLabel(String(localized: "LanCast Menu Bar"))
         }
 
         menu.autoenablesItems = false
@@ -70,30 +70,30 @@ final class MenuBarTray: NSObject, NSMenuDelegate {
         if model.isSending {
             switch model.senderState {
             case .connecting, .needsPIN:
-                return "状态：连接中"
+                return String(localized: "Status: Connecting")
             case .connected:
-                return "状态：投屏中"
+                return String(localized: "Status: Casting")
             default:
-                return "状态：未连接"
+                return String(localized: "Status: Not Connected")
             }
         }
         if model.role == .receive {
             switch model.receiverState {
             case .receiving:
-                return "状态：接收中"
+                return String(localized: "Status: Receiving")
             case .pairing:
-                return "状态：连接中"
+                return String(localized: "Status: Connecting")
             default:
                 break
             }
         }
-        return "状态：未连接"
+        return String(localized: "Status: Not Connected")
     }
 
     func refresh() {
         statusMenuItem.title = statusTitle
-        toggleItem.title = model.isSending ? "停止投屏" : "开始投屏"
-        statusItem.button?.toolTip = "LanCast · \(statusTitle)"
+        toggleItem.title = model.isSending ? String(localized: "Stop Casting") : String(localized: "Start Casting")
+        statusItem.button?.toolTip = String(format: String(localized: "LanCast · %@"), statusTitle)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

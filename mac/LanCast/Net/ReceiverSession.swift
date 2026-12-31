@@ -374,10 +374,10 @@ final class ReceiverSession {
         )
         channel.sendJSON(Proto.msgStats, msg)
         onStats?(st)
-        let scale = window.isFullscreen ? "全屏" : "窗口"
+        let scale = window.isFullscreen ? String(localized: "Fullscreen") : String(localized: "Windowed")
         let hud = ReceiverHUDSnapshot(fps: st.fps, mbps: st.rxMbps, decodeMs: st.decodeMsAvg,
                                       srcW: srcW, srcH: srcH, dstW: st.dstW, dstH: st.dstH,
-                                      codec: "\(codec) · \(scale)", hudVisible: st.hudVisible)
+                                      codec: String(format: "%@ · %@", codec, scale), hudVisible: st.hudVisible)
         DispatchQueue.main.async { [weak window] in window?.updateHUD(hud) }
     }
 
@@ -528,15 +528,15 @@ final class MacReceiver {
         do {
             let l = try TCPListener(port: tcpPort, queue: controlQueue)
             l.onConnection = { [weak self] conn in self?.acceptConnection(conn) }
-            l.onError = { [weak self] err in self?.fail("监听失败: \(err.localizedDescription)") }
+            l.onError = { [weak self] err in self?.fail(String(format: String(localized: "Listen failed: %@"), err.localizedDescription)) }
             l.start()
             listener = l
         } catch {
-            fail("无法监听 TCP \(tcpPort): \(error.localizedDescription)")
+            fail(String(format: String(localized: "Unable to listen on TCP %d: %@"), Int(tcpPort), error.localizedDescription))
             return false
         }
         guard let sock = UDPSocket(bindPort: udpPort, queue: udpQueue, rcvBuf: 32 << 20, sndBuf: 4 << 20) else {
-            fail("无法绑定 UDP \(udpPort)")
+            fail(String(format: String(localized: "Unable to bind UDP %d"), Int(udpPort)))
             return false
         }
         udp = sock

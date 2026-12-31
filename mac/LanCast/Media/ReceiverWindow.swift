@@ -96,7 +96,7 @@ final class ReceiverWindowController: NSObject {
         close()
         let sz = NSSize(width: min(size.width, screen.visibleFrame.width), height: min(size.height, screen.visibleFrame.height))
         let org = origin ?? NSPoint(x: screen.visibleFrame.midX - sz.width / 2, y: screen.visibleFrame.midY - sz.height / 2)
-        let w = makeWindow(style: [.titled, .closable, .resizable, .miniaturizable], frame: NSRect(origin: org, size: sz), title: "LanCast 接收")
+        let w = makeWindow(style: [.titled, .closable, .resizable, .miniaturizable], frame: NSRect(origin: org, size: sz), title: String(localized: "LanCast Receiver"))
         w.minSize = NSSize(width: 480, height: 270)
         window = w
         isFullscreen = false
@@ -126,7 +126,7 @@ final class ReceiverWindowController: NSObject {
         guard let w = window else { return }
         let screen = w.screen ?? NSScreen.main ?? NSScreen.screens[0]
         w.styleMask = [.titled, .closable, .resizable, .miniaturizable]
-        w.title = "LanCast 接收"
+        w.title = String(localized: "LanCast Receiver")
         let sz = NSSize(width: min(960, screen.visibleFrame.width), height: min(540, screen.visibleFrame.height))
         let frame = NSRect(x: screen.visibleFrame.midX - sz.width / 2, y: screen.visibleFrame.midY - sz.height / 2, width: sz.width, height: sz.height)
         w.setFrame(frame, display: true)
@@ -160,13 +160,13 @@ final class ReceiverWindowController: NSObject {
         label.frame = NSRect(x: 18, y: 12, width: 390, height: 20)
         label.lineBreakMode = .byTruncatingTail
         effect.addSubview(label)
-        let fsBtn = NSButton(title: "退出全屏", target: self, action: #selector(toggleFullscreenAction))
+        let fsBtn = NSButton(title: String(localized: "Exit Fullscreen"), target: self, action: #selector(toggleFullscreenAction))
         fsBtn.isBordered = false
         fsBtn.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
         fsBtn.contentTintColor = NSColor(calibratedRed: 1.0, green: 0.69, blue: 0.30, alpha: 1)
         fsBtn.frame = NSRect(x: 420, y: 10, width: 70, height: 24)
         effect.addSubview(fsBtn)
-        let dcBtn = NSButton(title: "断开", target: self, action: #selector(disconnectAction))
+        let dcBtn = NSButton(title: String(localized: "Disconnect"), target: self, action: #selector(disconnectAction))
         dcBtn.isBordered = false
         dcBtn.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
         dcBtn.contentTintColor = NSColor(calibratedRed: 1.0, green: 0.54, blue: 0.46, alpha: 1)
@@ -244,7 +244,7 @@ final class ReceiverWindowController: NSObject {
         snapshot = s
         guard let label = hudLabel else { return }
         let scale = s.srcW > 0 ? Double(s.dstW) / Double(s.srcW) : 0
-        let text = String(format: "%.1f FPS · %.1f Mbps · 解码 %.1f ms · %d×%d → %d×%d (%.2fx) · %@",
+        let text = String(format: String(localized: "%.1f FPS · %.1f Mbps · Decode %.1f ms · %d×%d → %d×%d (%.2fx) · %@"),
                           s.fps, s.mbps, s.decodeMs, s.srcW, s.srcH, s.dstW, s.dstH, scale, s.codec)
         label.stringValue = text
     }

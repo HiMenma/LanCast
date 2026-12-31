@@ -194,7 +194,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_NSHighResolutionCapable = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 LanCast contributors. MIT License.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "LanCast 需要访问本地网络以在局域网内发现接收端并传输低延迟屏幕画面。";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "LanCast needs local network access to discover receivers on your LAN and stream low-latency screen content.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -202,7 +202,7 @@
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.menmapro.LanCast;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 			};
@@ -224,7 +224,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_NSHighResolutionCapable = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 LanCast contributors. MIT License.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "LanCast 需要访问本地网络以在局域网内发现接收端并传输低延迟屏幕画面。";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "LanCast needs local network access to discover receivers on your LAN and stream low-latency screen content.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -232,7 +232,7 @@
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.menmapro.LanCast;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 			};

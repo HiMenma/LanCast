@@ -7,10 +7,10 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                GlassIconButton(symbol: "chevron.left", theme: theme, help: "返回") {
+                GlassIconButton(symbol: "chevron.left", theme: theme, help: String(localized: "Back")) {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { model.closeSettings() }
                 }
-                Text("设置")
+                Text("Settings")
                     .font(Fonts.section)
                     .foregroundStyle(theme.textPrimary)
                 Spacer(minLength: 0)
@@ -19,52 +19,52 @@ struct SettingsView: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
-                    sectionLabel("外观")
+                    sectionLabel(String(localized: "Appearance"))
                     HStack(spacing: 8) {
-                        appearanceButton(title: "墨镜 Dark Tinted", appearance: PanelAppearance(tone: .dark, style: .tinted))
-                        appearanceButton(title: "Dark Clear", appearance: PanelAppearance(tone: .dark, style: .clear))
-                        appearanceButton(title: "雾面 Light", appearance: PanelAppearance(tone: .light, style: .tinted))
+                        appearanceButton(title: String(localized: "Dark Tinted"), appearance: PanelAppearance(tone: .dark, style: .tinted))
+                        appearanceButton(title: String(localized: "Dark Clear"), appearance: PanelAppearance(tone: .dark, style: .clear))
+                        appearanceButton(title: String(localized: "Frosted Light"), appearance: PanelAppearance(tone: .light, style: .tinted))
                         Spacer(minLength: 0)
                     }
                     .padding(.bottom, 6)
 
-                    sectionLabel("菜单栏")
-                    ToggleRow(symbol: "menubar.rectangle", title: "关闭主窗口时收进菜单栏",
-                              subtitle: "默认开启：关闭窗口后仍在菜单栏常驻，可从托盘重新打开窗口或退出",
+                    sectionLabel(String(localized: "Menu Bar"))
+                    ToggleRow(symbol: "menubar.rectangle", title: String(localized: "Hide to Menu Bar When Closing Main Window"),
+                              subtitle: String(localized: "On by default: stays in the menu bar after closing the window; reopen or quit from the tray"),
                               isOn: Binding(get: { model.closeToTray }, set: { model.closeToTray = $0 }), theme: theme)
                         .padding(.horizontal, -10)
 
-                    sectionLabel("缩放与色彩")
-                    Text("缩放核固定 Mitchell-Netravali（B=C=1/3），BT.709 有限范围转全范围 RGB，黑边纯黑。")
+                    sectionLabel(String(localized: "Scaling & Color"))
+                    Text("Scaling kernel is fixed to Mitchell-Netravali (B=C=1/3); BT.709 limited range converts to full-range RGB; letterbox bars are pure black.")
                         .font(Fonts.caption)
                         .foregroundStyle(theme.textSecondary)
                         .padding(.bottom, 4)
-                    ToggleRow(symbol: "wand.and.stars", title: "额外 CAS 锐化",
-                              subtitle: "默认关闭，保持黑白场与色彩最稳（首版仅 Windows 接收端）",
+                    ToggleRow(symbol: "wand.and.stars", title: String(localized: "Extra CAS Sharpening"),
+                              subtitle: String(localized: "Off by default to keep blacks, whites and colors most stable (Windows receiver only in v1)"),
                               isOn: Binding(get: { model.casEnabled }, set: { model.casEnabled = $0 }), theme: theme)
                         .padding(.horizontal, -10)
-                    ToggleRow(symbol: "bolt.fill", title: "Windows 接收端 Tearing",
-                              subtitle: "关闭垂直同步以降低显示延迟（默认关闭）",
+                    ToggleRow(symbol: "bolt.fill", title: String(localized: "Windows Receiver Tearing"),
+                              subtitle: String(localized: "Disable vsync to reduce display latency (off by default)"),
                               isOn: Binding(get: { model.tearingEnabled }, set: { model.tearingEnabled = $0 }), theme: theme)
                         .padding(.horizontal, -10)
 
-                    sectionLabel("解码器偏好（Windows 接收端）")
-                    CapsuleSegmented(options: [("auto", "自动"), ("mf", "MF"), ("ffmpeg", "FFmpeg")],
+                    sectionLabel(String(localized: "Decoder Preference (Windows Receiver)"))
+                    CapsuleSegmented(options: [("auto", String(localized: "Auto")), ("mf", "MF"), ("ffmpeg", "FFmpeg")],
                                      selection: Binding(get: { model.decoderPref }, set: { model.decoderPref = $0 }), theme: theme)
                         .padding(.bottom, 4)
 
-                    sectionLabel("Mac 接收渲染")
-                    CapsuleSegmented(options: [("layer", "原生层极速"), ("metal", "Metal 高清缩放（后续）")],
+                    sectionLabel(String(localized: "Mac Receiver Rendering"))
+                    CapsuleSegmented(options: [("layer", String(localized: "Native Layer")), ("metal", String(localized: "Metal Upscaling (Later)"))],
                                      selection: Binding(get: { model.rendererPref }, set: { model.rendererPref = $0 }), theme: theme)
                         .padding(.bottom, 4)
-                    Text("当前使用 AVSampleBufferDisplayLayer（硬解直出、黑边纯黑）；Metal Mitchell 列为后续增强。")
+                    Text("Currently using AVSampleBufferDisplayLayer (hardware decode direct output, pure black letterbox); Metal Mitchell is planned for a later enhancement.")
                         .font(Fonts.caption)
                         .foregroundStyle(theme.textTertiary)
                         .padding(.bottom, 4)
 
-                    sectionLabel("已配对设备（\(model.pairedPeers.count)）")
+                    sectionLabel(String(format: String(localized: "Paired Devices (%d)"), model.pairedPeers.count))
                     if model.pairedPeers.isEmpty {
-                        Text("暂无已配对设备；首次连接时在接收端窗口输入 6 位配对码即可配对。")
+                        Text("No paired devices yet; enter the 6-digit pairing code in the receiver window on first connection to pair.")
                             .font(Fonts.caption)
                             .foregroundStyle(theme.textSecondary)
                     } else {
@@ -73,7 +73,7 @@ struct SettingsView: View {
                                 Image(systemName: "checkmark.shield.fill")
                                     .font(Fonts.row)
                                     .foregroundStyle(theme.accent)
-                                Text("\(p.name) · \(p.platform) · \(p.fingerprint.prefix(10))…")
+                                Text(verbatim: "\(p.name) · \(p.platform) · \(p.fingerprint.prefix(10))…")
                                     .font(Fonts.caption)
                                     .foregroundStyle(theme.textPrimary.opacity(0.88))
                                     .lineLimit(1)
@@ -103,7 +103,7 @@ struct SettingsView: View {
         return Button {
             model.appearance = appearance
         } label: {
-            GlassButtonLabel(title: selected ? "\(title) ✓" : title, theme: theme, prominent: selected)
+            GlassButtonLabel(title: selected ? String(format: String(localized: "%@ ✓"), title) : title, theme: theme, prominent: selected)
         }
         .buttonStyle(PressScaleStyle())
     }

@@ -128,7 +128,7 @@ final class SenderPipeline {
             self?.onError?(msg)
         }
         guard enc.setup() else {
-            onError?("编码器初始化失败")
+            onError?(String(localized: "Encoder initialization failed"))
             return
         }
         encoder = enc
@@ -178,7 +178,7 @@ final class SenderPipeline {
                 logLine("capture started \(options.pixelW)x\(options.pixelH) codec=\(codec)")
             } catch {
                 logLine("capture start failed: \(error.localizedDescription)")
-                self.onError?("采集启动失败: \(error.localizedDescription)")
+                self.onError?(String(format: String(localized: "Capture failed to start: %@"), error.localizedDescription))
             }
         }
     }

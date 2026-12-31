@@ -19,9 +19,9 @@ enum QualityTier: String, CaseIterable {
     case clear, balanced, saver
     var title: String {
         switch self {
-        case .clear: return "清晰 100M"
-        case .balanced: return "均衡 60M"
-        case .saver: return "省流 35M"
+        case .clear: return String(localized: "Clear 100M")
+        case .balanced: return String(localized: "Balanced 60M")
+        case .saver: return String(localized: "Saver 35M")
         }
     }
     var bitrate: Int {
@@ -74,8 +74,9 @@ struct DiscoveredDevice: Identifiable, Equatable {
     var udpPort: Int
     var lastSeen: Date
     var subtitle: String {
-        let kind = platform == "windows" ? "Windows 接收端" : (role == "receiver" ? "Mac 接收端" : "发送端")
-        return "\(ip) · \(kind)"
+        let kind = platform == "windows" ? String(localized: "Windows Receiver")
+            : (role == "receiver" ? String(localized: "Mac Receiver") : String(localized: "Sender"))
+        return String(format: "%@ · %@", ip, kind)
     }
 }
 
@@ -161,11 +162,11 @@ final class AppModel: ObservableObject {
                 let scale: CGFloat = filter.pointPixelScale > 0 ? CGFloat(filter.pointPixelScale) : 2.0
                 self.pickerPixelW = max(2, Int(filter.contentRect.width * scale) & ~1)
                 self.pickerPixelH = max(2, Int(filter.contentRect.height * scale) & ~1)
-                self.showToast("已选择系统共享内容 \(self.pickerPixelW)×\(self.pickerPixelH)")
+                self.showToast(String(format: String(localized: "Selected system content %d×%d"), self.pickerPixelW, self.pickerPixelH))
             }
         }
         PickerCoordinator.shared.onError = { [weak self] msg in
-            DispatchQueue.main.async { self?.showToast("选择器失败: \(msg)") }
+            DispatchQueue.main.async { self?.showToast(String(format: String(localized: "Picker failed: %@"), msg)) }
         }
         if let p = preview {
             isPreview = true
@@ -254,7 +255,7 @@ final class AppModel: ObservableObject {
         if isSending { return }
         refreshPermission()
         guard let host = Optional(targetHost), !host.isEmpty else {
-            showToast("请输入接收端 IP")
+            showToast(String(localized: "Enter the receiver IP"))
             return
         }
         var pixelW = 0
@@ -266,7 +267,7 @@ final class AppModel: ObservableObject {
         switch captureMode {
         case .picker:
             guard let f = pickerFilter else {
-                showToast("请先通过系统选择器选择屏幕或窗口")
+                showToast(String(localized: "Choose a screen or window with the system picker first"))
                 return
             }
             captureFilter = f
@@ -274,7 +275,7 @@ final class AppModel: ObservableObject {
             pixelH = pickerPixelH
             rectPoints = CGRect(origin: .zero, size: f.contentRect.size)
             if pixelW < 2 || pixelH < 2 {
-                showToast("系统选择器未返回有效尺寸")
+                showToast(String(localized: "The system picker did not return a valid size"))
                 return
             }
         case .testWindow:
@@ -289,17 +290,17 @@ final class AppModel: ObservableObject {
         case .display:
             guard CaptureController.hasScreenRecordingPermission() else {
                 permissionGranted = false
-                showToast("未授权屏幕录制：请点「去授权屏幕录制」并在系统设置中允许 LanCast")
+                showToast(String(localized: "Screen Recording not authorized: click Grant Screen Recording and allow LanCast in System Settings"))
                 return
             }
-            guard let d = selectedDisplay else { showToast("没有可用显示器"); return }
+            guard let d = selectedDisplay else { showToast(String(localized: "No display available")); return }
             displayID = d.id
             pixelW = d.pixelW
             pixelH = d.pixelH
         }
         if captureMode != .picker && captureMode != .testWindow && !CaptureController.hasScreenRecordingPermission() {
             permissionGranted = false
-            showToast("未授权屏幕录制：请先授权")
+            showToast(String(localized: "Screen Recording not authorized: please grant permission first"))
             return
         }
         let opts = SenderPipeline.Options(
@@ -311,7 +312,7 @@ final class AppModel: ObservableObject {
         )
         let p = SenderPipeline(options: opts, identity: identityStore.identity)
         p.onState = { [weak self] s in self?.handleSenderState(s) }
-        p.onSnapshotDone = { [weak self] (d: SnapshotDoneMsg) in self?.showToast(d.path ?? "截图失败: \(d.error ?? "")") }
+        p.onSnapshotDone = { [weak self] (d: SnapshotDoneMsg) in self?.showToast(d.path ?? String(format: String(localized: "Snapshot failed: %@"), d.error ?? "")) }
         p.onRemoteStats = { [weak self] (st: StatsMsg) in
             guard let self = self else { return }
             if let p50 = st.pipelineP50Ms { self.senderStats.pipelineP50Ms = p50 }
@@ -365,7 +366,7 @@ final class AppModel: ObservableObject {
 
     func submitPIN() {
         let pin = pinEntry.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard pin.count == 6 else { showToast("请输入 6 位配对码"); return }
+        guard pin.count == 6 else { showToast(String(localized: "Enter the 6-digit pairing code")); return }
         pinPromptVisible = false
         pipeline?.submitPIN(pin)
     }
@@ -415,7 +416,7 @@ final class AppModel: ObservableObject {
         r.onStats = { [weak self] st in self?.receiverStats = st }
         macReceiver = r
         if !r.start() {
-            showToast("无法启动接收监听（端口可能被占用）")
+            showToast(String(localized: "Unable to start the receiver listener (port may be in use)"))
             macReceiver = nil
         }
     }
@@ -463,7 +464,7 @@ final class AppModel: ObservableObject {
     }
 
     func confirmPairing() {
-        showToast("请在发送端输入上方 6 位配对码")
+        showToast(String(localized: "Enter the 6-digit pairing code shown above on the sender"))
     }
 
     func enterFullscreenWaiting() {
@@ -479,7 +480,7 @@ final class AppModel: ObservableObject {
         let ips = localIPv4Addresses()
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(ips.joined(separator: ", "), forType: .string)
-        showToast("已复制 IP: \(ips.joined(separator: ", "))")
+        showToast(String(format: String(localized: "Copied IP: %@"), ips.joined(separator: ", ")))
     }
 
     func localIPv4Addresses() -> [String] {

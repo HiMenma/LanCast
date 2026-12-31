@@ -297,18 +297,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         after(2.0) {
             // External screenshot window: window hidden, tray still present.
             log("invoking menu item 显示主窗口 (window hidden state)")
-            let ok = tray.performItemForTest(titled: "显示主窗口")
+            let ok = tray.performItemForTest(titled: String(localized: "Show Main Window"))
             after(0.6) {
                 log("showMainWindow actionReturned=\(ok) visible=\(wc.window.isVisible) key=\(wc.window.isKeyWindow)")
             }
         }
         after(3.4) {
             model.manualIP = "10.255.255.1" // blackhole target so the connecting state persists briefly
-            let ok = tray.performItemForTest(titled: "开始投屏")
+            let ok = tray.performItemForTest(titled: String(localized: "Start Casting"))
             log("invoking menu item 开始投屏 actionReturned=\(ok)")
             after(0.7) {
                 log("afterStart isSending=\(model.isSending) state=\(model.senderState) toggleTitle=\(tray.menu.items.first { $0.action == #selector(MenuBarTray.toggleSending(_:)) }?.title ?? "?")")
-                let ok2 = tray.performItemForTest(titled: "停止投屏")
+                let ok2 = tray.performItemForTest(titled: String(localized: "Stop Casting"))
                 after(0.5) {
                     log("invoking menu item 停止投屏 actionReturned=\(ok2) isSending=\(model.isSending) state=\(model.senderState) statusTitle=\(tray.statusTitle)")
                 }
@@ -324,7 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         after(6.4) {
             log("invoking menu item 退出 LanCast")
-            let ok = tray.performItemForTest(titled: "退出 LanCast")
+            let ok = tray.performItemForTest(titled: String(localized: "Quit LanCast"))
             log("quit actionReturned=\(ok) (process should exit now)")
             exit(ok ? 0 : 21)
         }

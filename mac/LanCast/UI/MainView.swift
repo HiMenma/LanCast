@@ -75,7 +75,7 @@ struct MainView: View {
         HStack(spacing: 12) {
             // Leading inset leaves room for the window traffic lights (red at ~20pt).
             Spacer().frame(width: 44)
-            Text("LanCast")
+            Text(verbatim: "LanCast")
                 .font(Fonts.title)
                 .foregroundStyle(theme.textPrimary)
             HStack(spacing: 6) {
@@ -86,9 +86,9 @@ struct MainView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            CapsuleSegmented(options: [(Role.send, "投出屏幕"), (Role.receive, "接收投屏")],
+            CapsuleSegmented(options: [(Role.send, String(localized: "Cast Screen")), (Role.receive, String(localized: "Receive Cast"))],
                              selection: Binding(get: { model.role }, set: { model.setRole($0) }), theme: theme)
-            GlassIconButton(symbol: "gearshape.fill", theme: theme, help: "设置") {
+            GlassIconButton(symbol: "gearshape.fill", theme: theme, help: String(localized: "Settings")) {
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                     if model.route == .settings { model.closeSettings() } else { model.openSettings() }
                 }
@@ -105,21 +105,21 @@ struct MainView: View {
         switch model.role {
         case .send:
             switch model.senderState {
-            case .idle: return "未连接"
-            case .connecting: return "连接中"
-            case .needsPIN: return "等待配对码"
-            case .connected(let codec, _): return "投屏中 · \(codec.uppercased())"
-            case .failed: return "连接失败"
-            case .closed: return "未连接"
+            case .idle: return String(localized: "Not Connected")
+            case .connecting: return String(localized: "Connecting")
+            case .needsPIN: return String(localized: "Waiting for Pairing Code")
+            case .connected(let codec, _): return String(format: String(localized: "Casting · %@"), codec.uppercased())
+            case .failed: return String(localized: "Connection Failed")
+            case .closed: return String(localized: "Not Connected")
             }
         case .receive:
             switch model.receiverState {
-            case .idle: return "未监听"
-            case .listening: return "监听中"
-            case .pairing: return "等待配对确认"
-            case .receiving(let name, let codec): return "接收中 · \(name) · \(codec.uppercased())"
-            case .ended: return "已结束"
-            case .failed: return "监听失败"
+            case .idle: return String(localized: "Not Listening")
+            case .listening: return String(localized: "Listening")
+            case .pairing: return String(localized: "Waiting for Pairing Confirmation")
+            case .receiving(let name, let codec): return String(format: String(localized: "Receiving · %@ · %@"), name, codec.uppercased())
+            case .ended: return String(localized: "Ended")
+            case .failed: return String(localized: "Listening Failed")
             }
         }
     }
@@ -161,17 +161,17 @@ struct MainView: View {
             ZStack {
                 Color.black.opacity(0.28).ignoresSafeArea()
                 VStack(spacing: 14) {
-                    Text("输入配对码")
+                    Text("Enter Pairing Code")
                         .font(Fonts.section)
                         .foregroundStyle(theme.textPrimary)
-                    Text("来自 \(model.pinPromptDevice) 的 6 位配对码")
+                    Text(String(format: String(localized: "6-digit pairing code from %@"), model.pinPromptDevice))
                         .font(Fonts.caption)
                         .foregroundStyle(theme.textSecondary)
-                    GlassTextField(placeholder: "6 位数字", text: Binding(get: { model.pinEntry }, set: { model.pinEntry = $0 }), theme: theme, width: 180)
+                    GlassTextField(placeholder: String(localized: "6 digits"), text: Binding(get: { model.pinEntry }, set: { model.pinEntry = $0 }), theme: theme, width: 180)
                         .onSubmit { model.submitPIN() }
                     HStack(spacing: 12) {
-                        GlassButton(title: "取消", theme: theme, destructive: true) { model.cancelPIN() }
-                        GlassButton(title: "确认配对", theme: theme, prominent: true) { model.submitPIN() }
+                        GlassButton(title: String(localized: "Cancel"), theme: theme, destructive: true) { model.cancelPIN() }
+                        GlassButton(title: String(localized: "Confirm Pairing"), theme: theme, prominent: true) { model.submitPIN() }
                     }
                 }
                 .padding(26)

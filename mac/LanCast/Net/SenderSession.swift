@@ -145,11 +145,15 @@ final class SenderSession {
                 ch.onFrame = { [weak self] t, p in self?.handleFrame(t, p) }
                 ch.onClose = { [weak self] err in
                     guard let self = self, !self.closed else { return }
-                    self.fail("控制连接断开" + (err.map { ": \($0.localizedDescription)" } ?? ""))
+                    if let err = err {
+                        self.fail(String(format: String(localized: "Control connection closed: %@"), err.localizedDescription))
+                    } else {
+                        self.fail(String(localized: "Control connection closed"))
+                    }
                 }
                 ch.sendJSON(Proto.msgHello, hello)
             case .failure(let err):
-                self.fail("连接失败: \(err.localizedDescription)")
+                self.fail(String(format: String(localized: "Connection failed: %@"), err.localizedDescription))
             }
         }
     }
@@ -170,15 +174,15 @@ final class SenderSession {
         let dec = JSONDecoder()
         switch msgType {
         case Proto.msgHelloAck:
-            guard let ack = try? dec.decode(HelloAck.self, from: payload) else { fail("HELLO_ACK 解析失败"); return }
+            guard let ack = try? dec.decode(HelloAck.self, from: payload) else { fail(String(localized: "Failed to parse HELLO_ACK")); return }
             guard let kp = keyPair, let na = nonceA,
                   let nonceB = Data(base64Encoded: ack.nonceB),
-                  let pubB = Data(base64Encoded: ack.pubKey) else { fail("HELLO_ACK 密钥无效"); return }
+                  let pubB = Data(base64Encoded: ack.pubKey) else { fail(String(localized: "Invalid HELLO_ACK key")); return }
             do {
                 let shared = try kp.sharedSecret(with: pubB)
                 keys = try SessionKeys.derive(shared: shared, nonceA: na, nonceB: nonceB, pubA: kp.publicKeyRaw, pubB: pubB)
             } catch {
-                fail("密钥协商失败: \(error.localizedDescription)")
+                fail(String(format: String(localized: "Key negotiation failed: %@"), error.localizedDescription))
                 return
             }
             if ack.pinRequired {
@@ -190,11 +194,11 @@ final class SenderSession {
                 }
             }
         case Proto.msgAccept:
-            guard let acc = try? dec.decode(Accept.self, from: payload), let keys = keys else { fail("ACCEPT 解析失败"); return }
+            guard let acc = try? dec.decode(Accept.self, from: payload), let keys = keys else { fail(String(localized: "Failed to parse ACCEPT")); return }
             startMedia(accept: acc, keys: keys)
         case Proto.msgReject:
             let r = (try? dec.decode(Reject.self, from: payload))?.reason ?? "rejected"
-            fail("接收端拒绝: \(r)")
+            fail(String(format: String(localized: "Receiver rejected: %@"), r))
         case Proto.msgPong:
             guard let p = try? dec.decode(PongMsg.self, from: payload) else { return }
             handlePong(p)
@@ -247,7 +251,7 @@ final class SenderSession {
             udp = UDPSocket(bindPort: UInt16(Proto.defaultMediaPort), queue: udpQueue, sndBuf: 16 << 20)
             if udp == nil { udp = UDPSocket(bindPort: 0, queue: udpQueue, sndBuf: 16 << 20) }
         }
-        guard let sock = udp else { fail("无法绑定本地 UDP 端口"); return }
+        guard let sock = udp else { fail(String(localized: "Unable to bind local UDP port")); return }
         self.udp = sock
         sock.onPacket = { [weak self] data, _ in
             guard let self = self else { return }
@@ -371,7 +375,7 @@ final class SenderSession {
             lock.unlock()
         } catch {
             lock.lock()
-            snap.lastError = "打包失败: \(error)"
+            snap.lastError = "packetize failed: \(error)"
             lock.unlock()
         }
     }
