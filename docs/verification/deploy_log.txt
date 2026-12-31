@@ -1,0 +1,9 @@
+local sha256: 8868f1693fe311aebd9fa844507d09ae492aabab34778508928bf8ee3878e013
+
+ProcessId SessionId ExecutablePath                                            
+--------- --------- --------------                                            
+     7504         1 C:\Users\Menma\AppData\Local\Programs\LanCast\receiver.exe
+
+
+
+LanInputService: Running PID=13584

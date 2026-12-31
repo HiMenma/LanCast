@@ -378,6 +378,11 @@ func (r *Receiver) checkComplete(fs *frameState, now time.Time) {
 		if r.cfg.OnFrameDropped != nil {
 			r.cfg.OnFrameDropped(fs.id)
 		}
+		// Keep re-requesting the IDR at the configured throttle interval while
+		// non-IDR frames are being discarded: if an earlier request or its IDR
+		// was lost, waiting for the next periodic GOP keyframe would stall
+		// decoding for seconds.
+		r.enterNeedIDR(now)
 		return
 	}
 	if r.cfg.OnFrame != nil {

@@ -199,8 +199,11 @@ type Window struct {
 	OnKeyDown func(vk uint32)
 	OnClose   func()
 	OnPaint   func()
-	closed    bool
-	className string
+	// HideOnClose hides the window on WM_CLOSE instead of destroying it
+	// (used by the GUI kernel's display window between sessions).
+	HideOnClose bool
+	closed      bool
+	className   string
 }
 
 var (
@@ -217,6 +220,13 @@ func wndProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 			}
 			return 0
 		case wmClose:
+			if w.HideOnClose {
+				if w.OnClose != nil {
+					w.OnClose()
+				}
+				procShowWindow.Call(hwnd, swHide)
+				return 0
+			}
 			w.closed = true
 			if w.OnClose != nil {
 				w.OnClose()

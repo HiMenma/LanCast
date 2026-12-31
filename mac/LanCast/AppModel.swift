@@ -123,6 +123,13 @@ final class AppModel: ObservableObject {
     @Published var decoderPref = "auto"
     @Published var rendererPref = "layer"
     @Published var simulateLossPercent: Double = 0
+    /// Closing the main window hides it to the menu bar instead of quitting (default on).
+    @Published var closeToTray: Bool = {
+        if let v = UserDefaults.standard.object(forKey: "lancast.closeToTray") as? Bool { return v }
+        return true
+    }() {
+        didSet { UserDefaults.standard.set(closeToTray, forKey: "lancast.closeToTray") }
+    }
 
     let dataDir: URL
     let identityStore: IdentityStore

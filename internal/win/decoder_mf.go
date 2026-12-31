@@ -136,6 +136,7 @@ type MFDecoder struct {
 	drainMsLast            float64
 	debugCount             int
 	pendingOut             []*decoderapi.DecodedFrame
+	ptsToFrame             map[uint64]uint32
 }
 
 // NewMFDecoder creates and configures an MFT decoder on the renderer's D3D11
@@ -389,6 +390,18 @@ func (d *MFDecoder) Decode(annexB []byte, isIDR bool, frameID uint32, ptsUs uint
 	comCallHR(sample, 42, buf) // AddBuffer
 	comRelease(buf)
 	comCallHR(sample, 36, uintptr(uint64(ptsUs)*10)) // SetSampleTime (100ns)
+	comCallHR(sample, 38, 166667)                    // SetSampleDuration (100ns, 60 fps nominal)
+
+	// Remember which input frame owns this PTS so output samples (which carry
+	// the time of the frame they actually belong to, not the latest input) can
+	// be attributed correctly when the MFT drains a burst.
+	if d.ptsToFrame == nil {
+		d.ptsToFrame = make(map[uint64]uint32, 16)
+	}
+	if len(d.ptsToFrame) > 64 {
+		d.ptsToFrame = make(map[uint64]uint32, 16)
+	}
+	d.ptsToFrame[ptsUs] = frameID
 
 	// ProcessInput; if the MFT is not accepting, drain outputs and retry once.
 	hr := comCallHR(d.mft, 24, 0, sample, 0)
@@ -436,7 +449,19 @@ func (d *MFDecoder) drainOutput(dst []*decoderapi.DecodedFrame, frameID uint32, 
 		hr := comCallHR(d.mft, 25, 0, 1, uintptr(unsafe.Pointer(&out)), uintptr(unsafe.Pointer(&status)))
 		if hr == 0 {
 			if out.Sample != 0 {
-				f, err := d.sampleToFrame(out.Sample, frameID, ptsUs, time.Since(start).Seconds()*1000)
+				outFrameID := frameID
+				outPts := ptsUs
+				var hns int64
+				if hrT := comCallHR(out.Sample, 35, uintptr(unsafe.Pointer(&hns))); hrT >= 0 && hns > 0 {
+					if v := uint64(hns) / 10; v > 0 {
+						outPts = v
+						if fid, ok := d.ptsToFrame[v]; ok {
+							outFrameID = fid
+							delete(d.ptsToFrame, v)
+						}
+					}
+				}
+				f, err := d.sampleToFrame(out.Sample, outFrameID, outPts, time.Since(start).Seconds()*1000)
 				if err != nil {
 					if ownSample != 0 {
 						comRelease(ownSample)
@@ -596,6 +621,15 @@ func (d *MFDecoder) FlushAndReset() error {
 	if d.mft == 0 {
 		return nil
 	}
+	// Discard frames that were already drained from the MFT but not yet
+	// returned to the caller (e.g. left in pendingOut after an error).
+	for _, f := range d.pendingOut {
+		if f != nil && f.Release != nil {
+			f.Release()
+		}
+	}
+	d.pendingOut = nil
+	d.ptsToFrame = nil
 	comCallHR(d.mft, 23, mfMsgCommandFlush, 0)
 	comCallHR(d.mft, 23, mfMsgStartOfStream, 0)
 	return nil

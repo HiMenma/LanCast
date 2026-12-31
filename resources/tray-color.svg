@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <!-- Colored Windows notification-area icon (32x32 px for 16x16 pt @2x).
+       Dark rounded tile so the amber glyph stays legible on light and dark taskbars. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3A2C1E"/>
+      <stop offset="0.55" stop-color="#201811"/>
+      <stop offset="1" stop-color="#120D09"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.32" cy="0.26" r="0.75">
+      <stop offset="0" stop-color="#FFB04D" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#FFB04D" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="31" height="31" rx="7" fill="url(#bg)"/>
+  <rect x="0.5" y="0.5" width="31" height="31" rx="7" fill="url(#glow)"/>
+  <rect x="0.5" y="0.5" width="31" height="31" rx="7" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1"/>
+  <g fill="none" stroke="#FFB04D" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="9.6" y="5.6" width="16.8" height="11.8" rx="2.8" stroke-width="2.3"/>
+    <line x1="18" y1="17.4" x2="18" y2="20.4" stroke-width="2.3"/>
+    <line x1="14.4" y1="22.3" x2="21.6" y2="22.3" stroke-width="2.3"/>
+    <path d="M 6.8 20.7 A 4.3 4.3 0 0 1 11.1 25" stroke-width="2"/>
+  </g>
+  <circle cx="6.8" cy="25" r="2.2" fill="#FFB04D"/>
+</svg>

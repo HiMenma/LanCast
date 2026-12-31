@@ -28,6 +28,12 @@ struct SettingsView: View {
                     }
                     .padding(.bottom, 6)
 
+                    sectionLabel("菜单栏")
+                    ToggleRow(symbol: "menubar.rectangle", title: "关闭主窗口时收进菜单栏",
+                              subtitle: "默认开启：关闭窗口后仍在菜单栏常驻，可从托盘重新打开窗口或退出",
+                              isOn: Binding(get: { model.closeToTray }, set: { model.closeToTray = $0 }), theme: theme)
+                        .padding(.horizontal, -10)
+
                     sectionLabel("缩放与色彩")
                     Text("缩放核固定 Mitchell-Netravali（B=C=1/3），BT.709 有限范围转全范围 RGB，黑边纯黑。")
                         .font(Fonts.caption)

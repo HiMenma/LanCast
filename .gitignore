@@ -1,6 +1,8 @@
 # Build artifacts
 build/
 build-release/
+# CLI receiver bundled as a MyGo platform resource (built by `make build-win`)
+resources/windows-amd64/cli/receiver.exe
 DerivedData/
 mac/build/
 build-release/
@@ -30,3 +32,6 @@ outputs/
 !docs/screenshots/ui/*.png
 !docs/screenshots/loopback_*.png
 !docs/screenshots/win_e2e_*.png
+
+# Local code-signing certificate (never commit)
+certs/

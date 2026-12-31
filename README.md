@@ -10,7 +10,8 @@
 - [实测性能数据](#实测性能数据)
 - [架构](#架构)
 - [构建与测试](#构建与测试)
-- [Windows 接收端部署与一键验收](#windows-接收端部署与一键验收)
+- [Windows 端：MyGo 桌面 App（GUI + 托盘 + 安装器）与 CLI 共存](#windows-端mygo-桌面-appgui--托盘--安装器与-cli-共存)
+- [Windows 纯 CLI 接收端部署与一键验收](#windows-纯-cli-接收端部署与一键验收scripts)
 - [Mac App 使用说明与权限](#mac-app-使用说明与权限)
 - [快捷键](#快捷键)
 - [UI 与实机截图](#ui-与实机截图)
@@ -131,9 +132,73 @@ xcodebuild -project mac/LanCast.xcodeproj -scheme LanCast -configuration Release
 
 ---
 
-## Windows 接收端部署与一键验收
+## Windows 端：MyGo 桌面 App（GUI + 托盘 + 安装器）与 CLI 共存
 
-Windows 端**不需要安装 Go、Python 或任何运行库**（纯静态 Go 二进制），脚本从 Mac 通过 SSH 自动完成。
+Windows 端有两种使用方式，共用同一个解码/渲染/协议内核（`internal/win`）：
+
+| 形态 | 入口 | 说明 |
+|---|---|---|
+| **MyGo 桌面 App（推荐给普通用户）** | 安装后的 `LanCast.exe`（**无参数双击**） | MyGo 原生 UI（D3D11 绘制，不需要 WebView2）+ 通知区域托盘图标与菜单、开机自启、单实例、偏好存储、安装/卸载与签名自动更新 |
+| **独立 CLI 接收端（自动化/部署）** | `receiver.exe`，或 `LanCast.exe <参数>` | 无参数以外的任何命令行参数都会让 `LanCast.exe` 完全按原来的 CLI 行为运行（`--self-test-ui`、`--exit-after`、`--auto-accept`、`--pin`、`--windowed` 等全部保留） |
+
+### 1. GUI 功能一览
+- **主窗口**：本机名称、局域网 IP、6 位配对 PIN（首次启动自动生成并持久化）、实时连接状态（未连接 / 等待投屏 / 配对中 / 投屏中及解码器、`fps · Mbps`）、「开始接收 / 停止接收」按钮。
+- **首次运行引导**：窗口内提示「在 Mac 上打开 LanCast，选择投屏到这台设备，然后输入配对码」。
+- **设置**：TCP 控制端口（默认 47800）、UDP 媒体端口（默认 47801）、6 位配对码、全屏/窗口模式、开机自启（MyGo `App.SetOpenAtLogin`）。「保存并应用」校验端口与 PIN 后写入 MyGo 偏好存储（`%APPDATA%\LanCast\preferences.json`），并重启接收内核。
+- **托盘**：独立的彩色托盘图标（开发构建自动使用青色 `art/app-dev.ico` / `art/tray-dev.png`），菜单含当前状态、「开始/停止接收」「显示主窗口」「退出 LanCast」；与主窗口共享同一份内核状态。关闭主窗口只是隐藏到托盘，进程和接收继续运行。
+- **视频显示窗口**：按需创建（未推流时桌面不被遮挡），全屏模式为置顶窗口，投屏结束或点「停止接收」后自动隐藏。
+- **单实例**：由 MyGo `RequestSingleInstanceLock` 保证；重复双击不会起第二个进程抢端口，而是把已有窗口提到前台。
+- **国际化**：界面文案走 MyGo catalogs（`locales/en.json` 为源语言，缺省回落英文；`locales/zh-Hans.json` 为简体中文），系统为英文时界面不会残留中文。
+
+### 2. 构建安装包（在 Mac 上交叉构建）
+前置条件（MyGo 官方要求）：Go 1.27+；`mygo.config.ts` 由 **Node.js 22.6+**（或 Bun）求值；制作 Windows 安装器需要 **NSIS 3（`makensis`）**。`mygo` CLI 已作为 `go.mod` 的 `tool` 依赖固定版本（`v1.0.0-beta.19`），无需全局安装 MyGo。
+
+```bash
+make icons          # 生成 App 图标、art/app.ico、art/app-dev.ico、art/tray*.png 与 .syso
+make build-winapp   # 交叉编译 CLI receiver → 作为 MyGo 平台资源打包 → go tool mygo build
+# 产物目录：build/mygo/windows-amd64/
+#   LanCast.exe                        主程序（图标取自 art/app.ico，已含 PerMonitorV2 清单）
+#   lancast-setup-1.0.0-amd64.exe      NSIS 安装器（per-user，无需管理员）
+#   cli/receiver.exe                   打包进应用资源的 CLI 接收端
+#   lancast-1.0.0-windows-amd64.tar.gz 自动更新归档（配 MYGO_UPDATER_PRIVATE_KEY 时生成）
+#   update-windows-amd64.json          已签名更新清单（同上）
+#   install.ps1                        一键安装脚本
+
+make build-winapp-debug  # 开发版（带 MyGo automation inspector，图标用 art/app-dev.ico / tray-dev.png）
+```
+
+不想全局 `brew install makensis`（或 `osslsigncode`）时，可把 Homebrew bottle 下载后解压到工作区本地目录 `work/tools/`（`scripts/build-winapp.sh` 会自动识别并导出 `NSISDIR`/`PATH`）：
+```bash
+brew fetch makensis osslsigncode   # 只下载到 brew 缓存，不做全局安装
+# 解压 bottle tar.gz 到 work/tools/makensis 与 work/tools/osslsigncode（详见 scripts/build-winapp.sh 中的路径）
+```
+若本机没有 `makensis`，脚本会降级为 `-skip-installer` 并打印提示；`mygo dev` **不透传参数给应用**，要测 `--self-test-ui` 等 CLI 分支请运行构建出来的 `LanCast.exe`（或 `receiver.exe`）。
+
+### 3. 安装、更新同步与卸载
+- **安装位置**：`%LOCALAPPDATA%\Programs\LanCast\`（与 `windows.installDirName = "LanCast"` 对齐；同时兼容 `scripts/deploy-win.sh` 往同一路径部署纯 CLI `receiver.exe`）。安装器生成开始菜单快捷方式、「设置 → 应用」卸载项；桌面快捷方式默认勾选（静默安装 `/S` 不创建桌面快捷方式）。
+- **CLI 如何随 App 一起安装、更新**：
+  - MyGo 应用资源里带 `cli\receiver.exe`，`installer/installer.nsh` 的 `customInstall` 宏在安装时把它复制到 `$INSTDIR\receiver.exe`（与 NSIS 脚本放在受版本控制的 `installer/` 目录而非被忽略的 `build/`）。
+  - 自动更新只替换应用文件、不会重跑 NSIS 宏；因此 App 每次启动还会执行 `syncBundledCLI()`，把资源里的 `cli\receiver.exe` 同步覆盖到 `$INSTDIR\receiver.exe`（内容一致时跳过写入），保证更新后旁边的 CLI 不会过期。
+  - 安装器脚本路径由 `windows.installerInclude` 指向 `installer/installer.nsh`；若路径不存在，`mygo build` 会直接失败。
+- **卸载**：运行 `$INSTDIR\Uninstall.exe`（或系统「设置 → 应用 → 卸载」）。`customUnInstall` 删除 `receiver.exe`、`%APPDATA%\LanCast`（偏好设置、配对身份、日志）与 `%LOCALAPPDATA%\LanCast`；MyGo 卸载器负责删除安装目录、开始菜单快捷方式、注册表卸载项与开机自启 Run 项（已实测 `/S` 静默卸载后以上全部不存在）。
+
+### 4. 代码签名与自动更新
+- **代码签名**：把 Authenticode 证书放到 `certs/code-signing.pfx`（`certs/` 已 gitignore；路径可用环境变量 `LANCAST_WINDOWS_CERT` 覆盖），并设置密码环境变量：
+  ```bash
+  export MYGO_WINDOWS_CERTIFICATE_PASSWORD='你的pfx密码'
+  make build-winapp
+  ```
+  MyGo 会自动给 `LanCast.exe`、资源中未签名的 `cli\receiver.exe`、安装器和卸载器一起签名。在 macOS 上签名用 `osslsigncode`，在 Windows 上用 `signtool`；没有 pfx 文件时构建不签名（SmartScreen 首次可能提示）。`certs/` 不在 `resources/` 下，证书文件本身不会被打包进应用或安装包。
+- **自动更新**：使用 `mygo.config.ts` 里的 `updates` 配置（已配 `publicKey` 与示例 `url`）。
+  - **发布前必须把 `updates.url` 改成真实 HTTPS 更新目录**（或改成 `github: "owner/repo"`），并保管好 `mygo keygen` 生成的私钥（仓库外，例如 `~/Library/Application Support/mygo/update-keys/mygo-update.key`）。
+  - 构建时通过环境变量传入私钥生成带签名的更新归档与清单：`export MYGO_UPDATER_PRIVATE_KEY="$(cat /path/to/mygo-update.key)"`。
+  - App 内置 MyGo `updater` 插件：启动后后台定期检查、主窗口底部「检查更新」手动检查，更新窗口为原生 UI 绘制。
+
+---
+
+## Windows 纯 CLI 接收端部署与一键验收（`scripts/`）
+
+纯 CLI `receiver.exe` **零第三方 Go 依赖、纯静态链接**，Windows 端不需要 Go、Python 或任何运行库，脚本从 Mac 通过 SSH 自动部署（用于开发验收与无界面环境）。
 
 ### 一键部署到 `win-ai` 并在物理桌面（Session 1）启动监听
 ```bash
@@ -145,8 +210,8 @@ PIN=246810 ./scripts/deploy-win.sh
 #   AUTO_ACCEPT=1        (仅测试用：免 PIN 自动接受)
 ```
 脚本的安全约束：
-- 运行前断言 `LanInputService` 必须为 `Running`；停止进程时**只匹配精确路径** `%LOCALAPPDATA%\LanCast\receiver.exe`。
-- 部署后通过 `New-ScheduledTaskPrincipal -LogonType Interactive` 注册计划任务 `LanCast-Receiver` 拉起到 Session 1（真正显示在物理显示器上），日志与 `stats.json` 在 `%LOCALAPPDATA%\LanCast\data\`。
+- 运行前断言 `LanInputService` 必须为 `Running`；停止进程时**只匹配精确路径** `%LOCALAPPDATA%\Programs\LanCast\receiver.exe`。
+- 部署后通过 `New-ScheduledTaskPrincipal -LogonType Interactive` 注册计划任务 `LanCast-Receiver` 拉起到 Session 1（真正显示在物理显示器上），日志与 `stats.json` 在 `%LOCALAPPDATA%\Programs\LanCast\data\`。
 - 自动清理仅针对我们 `receiver.exe` 路径由 Windows 安全提示生成的 `Block` 入站规则，并确保以下三条入站规则存在（`Private` profile + `LocalSubnet`）：
   - `LanCast-TCP-47800`、`LanCast-UDP-47801`、`LanCast-UDP-47802`。
 
@@ -232,6 +297,7 @@ make e2e-win          # 等价于 SOURCE=patternWindow VARIANT=window ./scripts/
 - 雾面浅色（Light Tinted）：`docs/screenshots/ui/sender_light_tinted.png`、`receiver_light_tinted.png`、`pairing_light_tinted.png`、`settings_light_tinted.png`
 - Dark Clear 变体与「系统浅色外观下深色墨镜仍为深色」验证：`docs/screenshots/ui/sender_dark_under_light_system.png`（测试脚本不改用户全局系统外观）
 - Windows 4K backbuffer 实截：`docs/screenshots/win_e2e_4k_pattern.png`（3840×2160，测试图 + 中文文字 + 彩条/方块/灰阶，左右 251px 纯黑对称黑边）
+- Windows MyGo App 实截：`docs/screenshots/winapp_gui_waiting_zh.png`（中文界面、本机名称/IP/PIN、琥珀主题、全设置项可见）、`docs/screenshots/winapp_gui_stream_4k.png`（App 内核接收 3840×2160 backbuffer）、`docs/screenshots/winapp_gui_desktop_stream.png`（GUI 按需弹出的全屏置顶投屏窗口盖住桌面，会话结束自动隐藏）、`docs/screenshots/winapp_exe_icon.png`（安装后的 `LanCast.exe`、`Uninstall.exe` 与安装器抽取的图标一致）
 - Mac→Mac loopback 解码实截：`docs/screenshots/loopback_clean.png`、`docs/screenshots/loopback_loss03.png`
 
 ![Windows 4K backbuffer 验收截图](docs/screenshots/win_e2e_4k_pattern.png)
@@ -261,9 +327,9 @@ make e2e-win          # 等价于 SOURCE=patternWindow VARIANT=window ./scripts/
    - 确认走最新构建（已修复 `SCK colorSpaceName` 缺失导致的 P3 原色偏色与 `CODECAPI_AVLowLatencyMode` VT_BOOL 错误）。若换自定义采集源出现偏色，检查是否用 BT.601 系数写了 YUV 而按 BT.709 解码。
    - 颜色范围检查：输入 NV12 应为 TV（limited，Y 16~235 / UV 16~240），D3D11 backbuffer 是 `B8G8R8A8_UNORM`（非 sRGB），shader 已按 limited→full 转码，黑边 `ClearColor=(0,0,0,1)`。
 4. **Windows 端完全没反应（连接超时）**：
-   - 用 `Get-ScheduledTask -TaskName LanCast-Receiver` 确认任务在跑；`Get-Process` 确认进程 `SessionId == 1` 且 `Path` 为 `%LOCALAPPDATA%\LanCast\receiver.exe`。
+   - 用 `Get-ScheduledTask -TaskName LanCast-Receiver` 确认任务在跑；`Get-Process` 确认进程 `SessionId == 1` 且 `Path` 为 `%LOCALAPPDATA%\Programs\LanCast\receiver.exe`。
    - 首次连接时 Windows 若弹「Windows 安全中心警报」无人点击，系统会自动生成同名 `Block` 规则覆盖 `Allow`；重跑一次 `./scripts/deploy-win.sh` 会自动只清除绑定我们 `receiver.exe` 精确路径的这条 Block 规则。
-   - 查看 `%LOCALAPPDATA%\LanCast\data\receiver.log` 与 `stats.json` 的 `lastError`。
+   - 查看 `%LOCALAPPDATA%\Programs\LanCast\data\receiver.log` 与 `stats.json` 的 `lastError`。
 5. **帧率掉到 30 fps**：静态桌面下 ScreenCaptureKit 在没有画面变化时不发新帧（系统节能机制），拖动窗口或播放动态画面即回到 ~58 fps。投 Windows 请用 Release 构建（Debug `-Onone` 下 Swift 打包/FEC 会慢很多）。
 
 ---
@@ -279,8 +345,9 @@ make e2e-win          # 等价于 SOURCE=patternWindow VARIANT=window ./scripts/
 
 ### 需要用户手动做的一次性事项
 1. **Mac 屏幕录制授权（TCC）**：首次在非终端环境使用 `LanCast.app` 采集屏幕时，在系统弹窗点「允许」（或在 系统设置 → 隐私与安全性 → 屏幕录制 勾选 `LanCast`）；使用「系统选择器选屏」则可按会话授权。首次连接局域网设备时点「允许本地网络」。
-2. **win-ai 首次防火墙提示**：若 Windows 弹出「Windows 安全中心警报」询问 `receiver.exe` 网络访问，勾选「专用网络」并点「允许访问」（`deploy-win.sh` 已预先写好了 `Private + LocalSubnet` 的入站规则，正常情况下不会再弹）。
-3. **可选：若未来要在 win-ai 上用 MF 硬解 HEVC**，需用户在 Microsoft Store 安装官方「HEVC 视频扩展」（一次性手动安装，安装后把接收端参数 `--decoder mf` 与 `--codec hevc` 打开即可）。
+2. **win-ai 首次防火墙提示**：若 Windows 弹出「Windows 安全中心警报」询问 `receiver.exe` 或 `LanCast.exe` 网络访问，勾选「专用网络」并点「允许访问」（`deploy-win.sh` 已预先写好了 `Private + LocalSubnet` 的入站规则，正常情况下不会再弹）。
+3. **安装 MyGo Windows App（可选）**：也可在 Mac 上 `make build-winapp` 生成 `build/mygo/windows-amd64/lancast-setup-*.exe`，复制到 Windows 双击安装后从开始菜单启动 LanCast（无参数即 GUI，自动开始监听并显示本机 PIN）。首次发布正式版前还需在 `mygo.config.ts` 中把 `updates.url` 换成真实的 HTTPS 更新源地址（或配 `github` 仓库），并提供 `MYGO_WINDOWS_CERTIFICATE_PASSWORD` 指向的 `certs/code-signing.pfx` 做签名（不配也能用，只是首次会有 SmartScreen 提示）。
+4. **可选：若未来要在 win-ai 上用 MF 硬解 HEVC**，需用户在 Microsoft Store 安装官方「HEVC 视频扩展」（一次性手动安装，安装后把接收端参数 `--decoder mf` 与 `--codec hevc` 打开即可）。
 
 ### 开源许可
 MIT License（见 `LICENSE`）。未使用任何 GPL 代码；D3D11 shader、RS-FEC、协议实现均为独立编写。

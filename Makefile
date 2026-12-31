@@ -1,4 +1,4 @@
-.PHONY: test race vet-win build-win build-mac build-mac-release test-mac e2e-win deploy-win stop-win
+.PHONY: test race vet-win build-win build-win-dev build-winapp build-winapp-debug build-mac build-mac-release test-mac e2e-win deploy-win stop-win icons
 
 test:
 	go test ./...
@@ -11,6 +11,20 @@ vet-win:
 
 build-win:
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui" -o build/windows/receiver.exe ./cmd/receiver
+
+build-win-dev:
+	./scripts/build-win-dev.sh
+
+# MyGo Windows GUI app + NSIS installer (build/mygo/windows-amd64/LanCast.exe)
+build-winapp:
+	./scripts/build-winapp.sh
+
+# Debug variant with the MyGo automation inspector (for UI/tray verification)
+build-winapp-debug:
+	./scripts/build-winapp.sh --debug
+
+icons:
+	python3 scripts/make-icons.py
 
 build-mac:
 	xcodebuild -project mac/LanCast.xcodeproj -scheme LanCast -configuration Debug -derivedDataPath build build

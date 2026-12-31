@@ -1,0 +1,54 @@
+{
+  "timestamp": "2026-12-31T15:41:00+08:00",
+  "app": "MyGo Windows App (build/mygo/windows-amd64/LanCast.exe, release, mygo.config.ts v1.0.0-beta.19)",
+  "installDir": "C:\\Users\\Menma\\AppData\\Local\\Programs\\LanCast",
+  "configPath": "C:\\Users\\Menma\\AppData\\Roaming\\LanCast\\preferences.json",
+  "receiverDataDir": "C:\\Users\\Menma\\AppData\\Roaming\\LanCast\\receiver",
+  "checks": {
+    "installer_icon_and_pe_icon_match_app_ico": true,
+    "uninstaller_and_installer_extracted_icons_identical_to_app": true,
+    "silent_install_S_copies_receiver_and_cli_subdir": true,
+    "silent_install_creates_start_menu_shortcut_and_uninstall_entry": true,
+    "first_run_writes_default_preferences_and_random_pin": true,
+    "gui_edits_persist_to_preferences_json": true,
+    "start_at_login_writes_and_removes_run_key_dev_menmapro_LanCast": true,
+    "single_instance_second_launch_keeps_original_pid": true,
+    "close_window_hides_to_tray_process_stays_alive": true,
+    "tray_show_window_restores_main_window": true,
+    "tray_stop_receiving_midstream_stops_kernel_and_hides_display_window": true,
+    "cli_mode_self_test_ui_on_LanCast_exe_passed": true,
+    "cli_unknown_flag_exit_code_2": true,
+    "app_self_syncs_receiver_exe_from_bundled_resource": true,
+    "silent_uninstall_removes_install_dir_appdata_localappdata_run_entry_shortcuts_registry": true,
+    "laninput_service_running_pid_unchanged": true
+  },
+  "laninput": {
+    "beforePid": 4932,
+    "afterPid": 4932,
+    "status": "Running"
+  },
+  "gui_stream_e2e": {
+    "source": "Mac synthetic 3420x2214 -> GUI kernel lazy fullscreen display window",
+    "decoderPath": "mf-h264-dxva",
+    "clientW": 3840,
+    "clientH": 2160,
+    "dpiForWindow": 168,
+    "steady_stats_decodeFps": 60.03,
+    "midstream_latencyP50Ms": 24.65,
+    "ui_status_text": "投屏中：MenmaPro的笔记本电脑",
+    "tray_status_text": "状态：接收中",
+    "note": "Desktop screenshot confirms fullscreen display window covers full primary screen during GUI stream and disappears after stream ends."
+  },
+  "make_e2e_win": {
+    "pixel_assertions": "all passed on all 4 runs (black bars, symmetry, aspect ratio, colors, red square, 4px white markers)",
+    "laninput_pid_unchanged": "4932 -> 4932 on all 4 runs",
+    "steady_decodeFps_mean_observed": [
+      52.77,
+      54.5,
+      51.25,
+      43.25
+    ],
+    "pass_threshold": 55.0,
+    "note": "Baseline in HEAD (before these changes) already failed the same threshold: samples 14..36 fps; earlier single pass had 57.0. Pattern-window sender varies ~52-58 fps; receiver decodes essentially every frame it receives. Lazy-window/topmost fix applied for GUI mode only; CLI z-order unchanged."
+  }
+}

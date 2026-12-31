@@ -4,7 +4,7 @@
 set -euo pipefail
 
 WIN_HOST="${WIN_HOST:-win-ai}"
-REMOTE_DIR="${REMOTE_DIR:-C:\\Users\\Menma\\AppData\\Local\\LanCast}"
+REMOTE_DIR="${REMOTE_DIR:-C:\\Users\\Menma\\AppData\\Local\\Programs\\LanCast}"
 TASK_NAME="${TASK_NAME:-LanCast-Receiver}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 EXE="${1:-$ROOT/build/windows/receiver.exe}"
@@ -29,12 +29,15 @@ if [[ "$LI_BEFORE" != "Running" ]]; then
     exit 2
 fi
 
-scp -q "$EXE" "${WIN_HOST}:AppData/Local/LanCast/receiver_new.exe"
+# Install dir aligned with the MyGo app's windows.installDirName ("LanCast"):
+# %LOCALAPPDATA%\Programs\LanCast\receiver.exe
+ssh -o BatchMode=yes "$WIN_HOST" 'if not exist "%LOCALAPPDATA%\Programs\LanCast" mkdir "%LOCALAPPDATA%\Programs\LanCast"' >/dev/null 2>&1 || true
+scp -q "$EXE" "${WIN_HOST}:AppData/Local/Programs/LanCast/receiver_new.exe"
 
 # Build remote PowerShell deploy script locally (avoids nested ssh quoting issues).
 PS=$(cat <<PSEOF
 \$ErrorActionPreference = 'Stop'
-\$dir = Join-Path \$env:LOCALAPPDATA 'LanCast'
+\$dir = Join-Path \$env:LOCALAPPDATA 'Programs\LanCast'
 \$data = Join-Path \$dir 'data'
 New-Item -ItemType Directory -Force -Path \$data | Out-Null
 \$newExe = Join-Path \$dir 'receiver_new.exe'
@@ -94,6 +97,6 @@ PSEOF
 
 TMP_PS="$(mktemp -t lancast_deploy).ps1"
 printf '%s\n' "$PS" > "$TMP_PS"
-scp -q "$TMP_PS" "${WIN_HOST}:AppData/Local/LanCast/deploy_tmp.ps1"
+scp -q "$TMP_PS" "${WIN_HOST}:AppData/Local/Programs/LanCast/deploy_tmp.ps1"
 rm -f "$TMP_PS"
-ssh -o BatchMode=yes "$WIN_HOST" "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\Menma\\AppData\\Local\\LanCast\\deploy_tmp.ps1" 2>&1 | grep -v -E 'post-quantum|store now|upgraded|OpenSSH|^\*\*' || true
+ssh -o BatchMode=yes "$WIN_HOST" "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\Menma\\AppData\\Local\\Programs\\LanCast\\deploy_tmp.ps1" 2>&1 | grep -v -E 'post-quantum|store now|upgraded|OpenSSH|^\*\*' || true

@@ -9,7 +9,7 @@ TASK_NAME="${TASK_NAME:-LanCast-Receiver}"
 
 PS=$(cat <<'PSEOF'
 $ErrorActionPreference = 'Continue'
-$dir = Join-Path $env:LOCALAPPDATA 'LanCast'
+$dir = Join-Path $env:LOCALAPPDATA 'Programs\LanCast'
 $exe = Join-Path $dir 'receiver.exe'
 Get-ScheduledTask -TaskName 'LanCast-Receiver' -ErrorAction SilentlyContinue | Stop-ScheduledTask -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -Filter "Name = 'receiver.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant() -eq $exe.ToLowerInvariant() } | ForEach-Object {
@@ -34,6 +34,7 @@ PSEOF
 
 TMP_PS="$(mktemp -t lancast_stop).ps1"
 printf '%s\n' "$PS" > "$TMP_PS"
-scp -q "$TMP_PS" "${WIN_HOST}:AppData/Local/LanCast/stop_tmp.ps1"
+ssh -o BatchMode=yes "$WIN_HOST" 'if not exist "%LOCALAPPDATA%\Programs\LanCast" mkdir "%LOCALAPPDATA%\Programs\LanCast"' >/dev/null 2>&1 || true
+scp -q "$TMP_PS" "${WIN_HOST}:AppData/Local/Programs/LanCast/stop_tmp.ps1"
 rm -f "$TMP_PS"
-ssh -o BatchMode=yes "$WIN_HOST" "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\Menma\\AppData\\Local\\LanCast\\stop_tmp.ps1" 2>&1 | grep -v -E 'post-quantum|store now|upgraded|OpenSSH|^\*\*' || true
+ssh -o BatchMode=yes "$WIN_HOST" "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\Menma\\AppData\\Local\\Programs\\LanCast\\stop_tmp.ps1" 2>&1 | grep -v -E 'post-quantum|store now|upgraded|OpenSSH|^\*\*' || true

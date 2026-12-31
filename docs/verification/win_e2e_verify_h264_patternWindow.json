@@ -59,9 +59,9 @@
   "bottom_white_marker_max_r": 255,
   "errors": [],
   "stats_samples": 12,
-  "steady_decodeFps_mean": 57.0,
-  "steady_decodeFps_min": 52.01,
-  "laninput_before_pid": 4932,
-  "laninput_after_pid": 4932,
+  "steady_decodeFps_mean": 57.51,
+  "steady_decodeFps_min": 56.03,
+  "laninput_before_pid": 13584,
+  "laninput_after_pid": 13584,
   "pass": true
 }

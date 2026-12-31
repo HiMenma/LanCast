@@ -40,6 +40,13 @@ type snapReq struct {
 	reply chan protocol.SnapshotDoneMsg
 }
 
+// displayReq asks the kernel UI thread to show or hide the video display
+// window in lazy (GUI kernel) mode.
+type displayReq struct {
+	show bool
+	done chan error
+}
+
 // Session is one active streaming session.
 type Session struct {
 	wmu         sync.Mutex
@@ -55,6 +62,7 @@ type Session struct {
 
 	pktCh         chan []byte
 	decodeResults chan decodeResult
+	idrReqCh      chan uint64
 	done          chan struct{}
 	closeOnce     sync.Once
 
@@ -91,7 +99,9 @@ type Session struct {
 
 func (s *Session) writeControl(msgType byte, v any) {
 	s.wmu.Lock()
+	_ = s.conn.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
 	_ = sendControl(s.conn, msgType, v)
+	_ = s.conn.SetWriteDeadline(time.Time{})
 	s.wmu.Unlock()
 }
 
@@ -144,10 +154,12 @@ func (s *Session) sendFeedback(pktType byte, frameID uint32, payload []byte) {
 }
 
 func (s *Session) sendDecodeResult(frameID uint32, ok bool) {
+	// Must never drop results: a dropped successful-IDR result would leave the
+	// stream receiver stuck in NEED_IDR. decodeLoop is separable from mediaLoop
+	// by the bounded channel, so a blocking send with session-done escape is safe.
 	select {
 	case s.decodeResults <- decodeResult{frameID: frameID, ok: ok}:
 	case <-s.done:
-	default:
 	}
 }
 
@@ -250,6 +262,16 @@ func (s *Session) mediaLoop() {
 			}
 			time.Sleep(150 * time.Microsecond)
 		}
+		// Apply every pending decode result before ticking so an IDR decode
+		// success is never queued behind a full packet batch.
+		for i := 0; i < 16; i++ {
+			select {
+			case dr := <-s.decodeResults:
+				s.rcv.OnDecodeResult(dr.frameID, dr.ok, time.Now())
+			default:
+				i = 16
+			}
+		}
 		s.rcv.Tick(time.Now())
 		if time.Since(lastStore) > 20*time.Millisecond {
 			st := s.rcv.Stats()
@@ -283,6 +305,11 @@ type App struct {
 
 	mu           sync.Mutex
 	sess         *Session
+	peerName     string
+	peerIP       string
+	pairingName  string
+	deviceName   string
+	localIP      string
 	lastDecoded  *decoderapi.DecodedFrame
 	lastRendered *decoderapi.DecodedFrame
 	state        string
@@ -297,6 +324,13 @@ type App struct {
 	decodeIn  chan decodeJob
 	snapReqCh chan snapReq
 	quit      atomic.Bool
+
+	// Kernel lifecycle (GUI shell mode).
+	stopCh       chan struct{}
+	stopOnce     sync.Once
+	bg           sync.WaitGroup
+	displayReqCh chan displayReq
+	kernel       *Kernel
 
 	// rolling stats
 	statMu         sync.Mutex
@@ -487,7 +521,15 @@ func localIPv4() string {
 }
 
 // RunServer runs the Windows receiver until the window is closed or exit-after elapses.
+// It is the CLI entry point; the GUI shell uses StartKernel instead.
 func RunServer(opts ServerOptions) int {
+	return runServer(opts, nil, nil, nil)
+}
+
+// runServer is the shared receiver loop. ready receives nil once the listeners
+// and loops are up (or the startup error); stopCh requests shutdown; k is the
+// GUI kernel handle (nil for the CLI).
+func runServer(opts ServerOptions, ready chan<- error, stopCh <-chan struct{}, k *Kernel) int {
 	runtime.LockOSThread()
 	coInitialize(true)
 	defer coUninitialize()
@@ -501,30 +543,47 @@ func RunServer(opts ServerOptions) int {
 		opts.DiscoveryPort = protocol.DefaultDiscoveryPort
 	}
 	exe, _ := os.Executable()
-	dataDir := filepath.Dir(opts.StatsPath)
-	if dataDir == "" || dataDir == "." {
-		dataDir = filepath.Join(filepath.Dir(exe), "data")
+	dataDir := opts.DataDir
+	if dataDir == "" {
+		dataDir = filepath.Dir(opts.StatsPath)
+		if dataDir == "" || dataDir == "." {
+			dataDir = filepath.Join(filepath.Dir(exe), "data")
+		}
 	}
 	_ = os.MkdirAll(dataDir, 0o755)
 
 	a := &App{
-		opts:      opts,
-		dataDir:   dataDir,
-		decodeIn:  make(chan decodeJob, 4),
-		snapReqCh: make(chan snapReq, 4),
-		state:     "waiting",
+		opts:         opts,
+		dataDir:      dataDir,
+		decodeIn:     make(chan decodeJob, 4),
+		snapReqCh:    make(chan snapReq, 4),
+		displayReqCh: make(chan displayReq, 8),
+		stopCh:       make(chan struct{}),
+		kernel:       k,
+		state:        "waiting",
 	}
-	a.logf("LanCast receiver starting: tcp=%d udp=%d discovery=%d decoder=%s codec=%s fullscreen=%v",
-		opts.TCPPort, opts.UDPPort, opts.DiscoveryPort, opts.DecoderPref, opts.CodecPref, opts.Fullscreen)
+	if k != nil {
+		k.app.Store(a)
+	}
+	fail := func(msg string) int {
+		a.setError(msg)
+		if ready != nil {
+			ready <- fmt.Errorf("%s", msg)
+		}
+		return 1
+	}
+	a.logf("LanCast receiver starting: tcp=%d udp=%d discovery=%d decoder=%s codec=%s fullscreen=%v lazy=%v",
+		opts.TCPPort, opts.UDPPort, opts.DiscoveryPort, opts.DecoderPref, opts.CodecPref, opts.Fullscreen, opts.LazyWindow)
 
 	id, err := LoadOrCreateIdentity(dataDir)
 	if err != nil {
-		a.setError("identity: " + err.Error())
-		return 1
+		return fail("identity: " + err.Error())
 	}
 	a.id = id
 	a.peers = LoadPeers(dataDir)
-	a.logf("device name=%s fingerprint=%s trustedPeers=%d", hostname(), id.Fingerprint, len(a.peers))
+	a.deviceName = hostname()
+	a.localIP = localIPv4()
+	a.logf("device name=%s fingerprint=%s trustedPeers=%d", a.deviceName, id.Fingerprint, len(a.peers))
 
 	if opts.Pin != "" {
 		a.pin = opts.Pin
@@ -533,35 +592,12 @@ func RunServer(opts ServerOptions) int {
 		a.pin = p
 	}
 	pinRequired := opts.RequirePair && !opts.AutoAccept
-	a.buildWaitingPattern(localIPv4(), a.pin, pinRequired)
+	a.buildWaitingPattern(a.localIP, a.pin, pinRequired)
 
-	// Network listeners first so the receiver is reachable while the window comes up.
-	udpAddr := &net.UDPAddr{IP: net.IPv4zero, Port: opts.UDPPort}
-	udpConn, err := net.ListenUDP("udp4", udpAddr)
-	if err != nil {
-		a.setError("udp listen: " + err.Error())
-		return 1
-	}
-	a.udpConn = udpConn
-	rcvBuf, sndBuf := setUDPBuffers(udpConn, 32<<20)
-	a.logf("udp socket buffers: rcv=%d snd=%d", rcvBuf, sndBuf)
-	ln, err := net.Listen("tcp4", fmt.Sprintf("0.0.0.0:%d", opts.TCPPort))
-	if err != nil {
-		a.setError("tcp listen: " + err.Error())
-		return 1
-	}
-	a.tcpLn = ln
-	if dc, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: opts.DiscoveryPort}); err == nil {
-		a.discConn = dc
-	} else {
-		a.logf("discovery listen failed: %v", err)
-	}
-
-	// Window + renderer.
+	// Primary monitor (needed for the display window and the discovery beacon).
 	mons := EnumMonitors()
 	if len(mons) == 0 {
-		a.setError("no monitors")
-		return 1
+		return fail("no monitors")
 	}
 	mon := mons[0]
 	for _, m := range mons {
@@ -571,22 +607,114 @@ func RunServer(opts ServerOptions) int {
 		}
 	}
 	a.monitor = mon.Rect
-	rect := mon.Rect
-	if !opts.Fullscreen {
+	a.sid = SessionID()
+
+	// Network listeners first so the receiver is reachable while the window comes up.
+	udpAddr := &net.UDPAddr{IP: net.IPv4zero, Port: opts.UDPPort}
+	udpConn, err := net.ListenUDP("udp4", udpAddr)
+	if err != nil {
+		return fail("udp listen: " + err.Error())
+	}
+	a.udpConn = udpConn
+	rcvBuf, sndBuf := setUDPBuffers(udpConn, 32<<20)
+	a.logf("udp socket buffers: rcv=%d snd=%d", rcvBuf, sndBuf)
+	ln, err := net.Listen("tcp4", fmt.Sprintf("0.0.0.0:%d", opts.TCPPort))
+	if err != nil {
+		return fail("tcp listen: " + err.Error())
+	}
+	a.tcpLn = ln
+	if dc, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: opts.DiscoveryPort}); err == nil {
+		a.discConn = dc
+	} else {
+		a.logf("discovery listen failed: %v", err)
+	}
+
+	// Window + renderer. In lazy (GUI kernel) mode the display window is created
+	// on the first streaming session and hidden when the session ends.
+	if !opts.LazyWindow {
+		if err := a.createDisplay(); err != nil {
+			return fail(err.Error())
+		}
+		a.showWaiting()
+	}
+
+	// Background loops.
+	a.bg.Add(5)
+	go func() { defer a.bg.Done(); a.tcpLoop() }()
+	go func() { defer a.bg.Done(); a.udpLoop() }()
+	go func() { defer a.bg.Done(); a.discoveryLoop() }()
+	go func() { defer a.bg.Done(); a.decodeLoop() }()
+	go func() { defer a.bg.Done(); a.statsLoop() }()
+	if stopCh != nil {
+		go func() {
+			select {
+			case <-stopCh:
+				a.quit.Store(true)
+			case <-a.stopCh:
+			}
+		}()
+	}
+	if opts.ExitAfter > 0 {
+		go func() {
+			time.Sleep(opts.ExitAfter)
+			a.logf("exit-after elapsed, shutting down")
+			a.quit.Store(true)
+		}()
+	}
+	if ready != nil {
+		ready <- nil
+	}
+
+	// UI / render loop on the locked kernel thread.
+	for !a.quit.Load() {
+		if !opts.LazyWindow && a.win != nil && a.win.Closed() {
+			break
+		}
+		PumpMessages()
+		if opts.LazyWindow {
+			a.handleDisplayReqs()
+		}
+		a.uiTick()
+		time.Sleep(400 * time.Microsecond)
+	}
+	a.shutdown()
+	return 0
+}
+
+// createDisplay creates the video display window and its D3D11 renderer on
+// the calling (kernel UI) thread.
+func (a *App) createDisplay() error {
+	rect := a.monitor
+	if !a.opts.Fullscreen {
 		rect = RECT{Left: 80, Top: 80, Right: 80 + 1280, Bottom: 80 + 720}
 	}
-	win, err := CreateWindow("LanCast Receiver", rect, opts.Fullscreen, false)
+	// In the GUI shell, fullscreen casts are topmost so the video comes to the
+	// front even when another window owns the foreground. The CLI receiver keeps
+	// its normal z-order so occluded automated runs stay fast and deterministic.
+	topmost := a.opts.Fullscreen && a.opts.LazyWindow
+	win, err := CreateWindow("LanCast Receiver", rect, a.opts.Fullscreen, topmost)
 	if err != nil {
-		a.setError("window: " + err.Error())
-		return 1
+		return fmt.Errorf("window: %w", err)
 	}
+	win.HideOnClose = a.opts.LazyWindow
 	a.win = win
 	win.OnKeyDown = func(vk uint32) {
-		if vk == vkEscape && !opts.Fullscreen {
-			win.closed = true
+		if vk == vkEscape && !a.opts.Fullscreen {
+			if a.opts.LazyWindow {
+				win.Hide()
+				a.endActiveSession()
+			} else {
+				win.closed = true
+			}
 		}
 	}
-	win.OnClose = func() { a.quit.Store(true) }
+	win.OnClose = func() {
+		if a.opts.LazyWindow {
+			a.endActiveSession()
+		} else {
+			a.quit.Store(true)
+		}
+	}
 	win.Show()
 	for i := 0; i < 10; i++ {
 		PumpMessages()
@@ -596,43 +724,91 @@ func RunServer(opts ServerOptions) int {
 	a.dpi = int(GetDpiForWindow(win.Hwnd))
 	a.sid = SessionID()
 	a.logf("window client=%dx%d dpi=%d session=%d monitor=(%d,%d %dx%d)",
-		a.clientW, a.clientH, a.dpi, a.sid, mon.Rect.Left, mon.Rect.Top, mon.Rect.W(), mon.Rect.H())
-	rend, err := NewRenderer(win.Hwnd, a.clientW, a.clientH, opts.Tearing)
+		a.clientW, a.clientH, a.dpi, a.sid, a.monitor.Left, a.monitor.Top, a.monitor.W(), a.monitor.H())
+	rend, err := NewRenderer(win.Hwnd, a.clientW, a.clientH, a.opts.Tearing)
 	if err != nil {
-		a.setError("renderer: " + err.Error())
-		return 1
+		win.Destroy()
+		a.win = nil
+		return fmt.Errorf("renderer: %w", err)
 	}
 	a.rend = rend
-	defer rend.Close()
+	return nil
+}
 
-	a.showWaiting()
-
-	// Background loops.
-	go a.tcpLoop()
-	go a.udpLoop()
-	go a.discoveryLoop()
-	go a.decodeLoop()
-	go a.statsLoop()
-	if opts.ExitAfter > 0 {
-		go func() {
-			time.Sleep(opts.ExitAfter)
-			a.logf("exit-after elapsed, shutting down")
-			a.quit.Store(true)
-		}()
+// ensureDisplay makes sure the display window exists and is visible (lazy mode).
+func (a *App) ensureDisplay() error {
+	if !a.opts.LazyWindow {
+		return nil
 	}
-
-	// UI / render loop on the locked main thread.
-	for !a.quit.Load() && !win.Closed() {
-		PumpMessages()
-		a.uiTick()
-		time.Sleep(400 * time.Microsecond)
+	req := displayReq{show: true, done: make(chan error, 1)}
+	select {
+	case a.displayReqCh <- req:
+	case <-a.stopCh:
+		return fmt.Errorf("receiver stopping")
 	}
-	a.shutdown()
-	return 0
+	select {
+	case err := <-req.done:
+		return err
+	case <-a.stopCh:
+		return fmt.Errorf("receiver stopping")
+	}
+}
+
+func (a *App) requestHideDisplay() {
+	if !a.opts.LazyWindow {
+		return
+	}
+	select {
+	case a.displayReqCh <- displayReq{show: false}:
+	default:
+	}
+}
+
+// handleDisplayReqs runs on the kernel UI thread and services lazy-mode
+// display window requests from other goroutines.
+func (a *App) handleDisplayReqs() {
+	for {
+		select {
+		case req := <-a.displayReqCh:
+			var err error
+			if req.show {
+				if a.win == nil {
+					err = a.createDisplay()
+					if err == nil {
+						a.logf("display window created (lazy)")
+						a.showWaiting()
+					}
+				} else {
+					a.win.Show()
+					a.showWaiting()
+				}
+			} else if a.win != nil {
+				a.win.Hide()
+			}
+			if req.done != nil {
+				req.done <- err
+			}
+		default:
+			return
+		}
+	}
+}
+
+// endActiveSession closes the current streaming session's connection; its
+// handler goroutine then runs endSession.
+func (a *App) endActiveSession() {
+	a.mu.Lock()
+	s := a.sess
+	a.mu.Unlock()
+	if s != nil {
+		s.close()
+		s.conn.Close()
+	}
 }
 
 func (a *App) shutdown() {
 	a.logf("shutting down")
+	a.stopOnce.Do(func() { close(a.stopCh) })
 	if a.tcpLn != nil {
 		a.tcpLn.Close()
 	}
@@ -645,6 +821,7 @@ func (a *App) shutdown() {
 	a.mu.Lock()
 	s := a.sess
 	a.sess = nil
+	a.state = "stopped"
 	if a.lastDecoded != nil && a.lastDecoded.Release != nil {
 		a.lastDecoded.Release()
 	}
@@ -658,9 +835,17 @@ func (a *App) shutdown() {
 		s.close()
 		s.conn.Close()
 	}
+	// Wait for the loops (including decodeLoop, which closes its decoder on
+	// stopCh) before releasing the D3D11 renderer they may reference.
+	a.bg.Wait()
 	if a.win != nil {
 		a.win.Destroy()
 		PumpMessages()
+		a.win = nil
+	}
+	if a.rend != nil {
+		a.rend.Close()
+		a.rend = nil
 	}
 }
 
@@ -671,6 +856,12 @@ func (a *App) uiTick() {
 	a.lastDecoded = nil
 	a.mu.Unlock()
 	if f != nil {
+		if a.rend == nil {
+			if f.Release != nil {
+				f.Release()
+			}
+			return
+		}
 		var err error
 		if f.IsGPU && f.SRVY != 0 {
 			err = a.rend.RenderExternal(f.SRVY, f.SRVUV, f.Width, f.Height, f.TexW, f.TexH, "")
@@ -719,7 +910,9 @@ func (a *App) handleSnapshot(req snapReq) {
 	a.mu.Unlock()
 	path := filepath.Join(a.dataDir, fmt.Sprintf("snap_%d.bmp", time.Now().UnixMilli()))
 	var err error
-	if f != nil && f.IsGPU && f.SRVY != 0 {
+	if a.rend == nil {
+		err = fmt.Errorf("display window is not active")
+	} else if f != nil && f.IsGPU && f.SRVY != 0 {
 		err = a.rend.RenderExternal(f.SRVY, f.SRVUV, f.Width, f.Height, f.TexW, f.TexH, path)
 	} else {
 		err = a.rend.Render(path)
@@ -812,6 +1005,10 @@ func (a *App) handleConn(conn net.Conn) {
 	}
 	trusted := a.isTrusted(hello.Fingerprint)
 	pinRequired := !trusted && !a.opts.AutoAccept && a.opts.RequirePair
+	if pinRequired {
+		a.setPairing(hello.DeviceName)
+		defer a.clearPairing()
+	}
 	ack := protocol.HelloAck{
 		Version:     protocol.Version,
 		DeviceName:  hostname(),
@@ -883,7 +1080,11 @@ func (a *App) handleConn(conn net.Conn) {
 	if err := sendControl(conn, protocol.MsgAccept, accept); err != nil {
 		return
 	}
-	sess := a.startSession(conn, &hello, keys, codec, epoch)
+	sess, serr := a.startSession(conn, &hello, keys, codec, epoch)
+	if serr != nil {
+		a.logf("session start failed: %v", serr)
+		return
+	}
 	defer a.endSession(sess)
 	a.logf("session started: codec=%s decoder=%s epoch=%d %dx%d", codec, decName, epoch, hello.SrcW, hello.SrcH)
 	lastStats := time.Now()
@@ -993,7 +1194,10 @@ func shortFP(fp string) string {
 	return fp
 }
 
-func (a *App) startSession(conn net.Conn, hello *protocol.Hello, keys *crypto.SessionKeys, codec string, epoch uint32) *Session {
+func (a *App) startSession(conn net.Conn, hello *protocol.Hello, keys *crypto.SessionKeys, codec string, epoch uint32) (*Session, error) {
+	if err := a.ensureDisplay(); err != nil {
+		return nil, err
+	}
 	remoteIP := net.IPv4(127, 0, 0, 1)
 	if ra, ok := conn.RemoteAddr().(*net.TCPAddr); ok && ra.IP != nil {
 		remoteIP = ra.IP
@@ -1003,6 +1207,7 @@ func (a *App) startSession(conn net.Conn, hello *protocol.Hello, keys *crypto.Se
 		epoch: epoch, keys: keys,
 		pktCh:         make(chan []byte, 4096),
 		decodeResults: make(chan decodeResult, 128),
+		idrReqCh:      make(chan uint64, 8),
 		done:          make(chan struct{}),
 		peerUDP:       &net.UDPAddr{IP: remoteIP, Port: protocol.DefaultMediaPort},
 		started:       time.Now(),
@@ -1027,12 +1232,20 @@ func (a *App) startSession(conn net.Conn, hello *protocol.Hello, keys *crypto.Se
 		OnNack: func(seqs []uint64) { s.sendFeedback(protocol.PktNACK, 0, protocol.EncodeNACK(seqs)) },
 		OnIDRReq: func(id uint64) {
 			s.sendFeedback(protocol.PktIDRReq, uint32(id), protocol.EncodeU64(id))
-			s.writeControl(protocol.MsgIDRReq, protocol.IDRReqMsg{RequestID: id})
+			// TCP feedback is the redundant path; never block mediaLoop (and the
+			// receiver mutex it holds) on a slow control connection.
+			select {
+			case s.idrReqCh <- id:
+			default:
+			}
 		},
 	}
 	s.rcv = stream.NewReceiver(cfg)
 	a.mu.Lock()
 	a.sess = s
+	a.peerName = hello.DeviceName
+	a.peerIP = remoteIP.String()
+	a.pairingName = ""
 	a.framesPresented.Store(0)
 	a.statMu.Lock()
 	a.lastStatTime = time.Now()
@@ -1044,7 +1257,29 @@ func (a *App) startSession(conn net.Conn, hello *protocol.Hello, keys *crypto.Se
 	a.lastError = ""
 	a.mu.Unlock()
 	go s.mediaLoop()
-	return s
+	go func() {
+		for {
+			select {
+			case <-s.done:
+				return
+			case id := <-s.idrReqCh:
+				s.writeControl(protocol.MsgIDRReq, protocol.IDRReqMsg{RequestID: id})
+			}
+		}
+	}()
+	return s, nil
+}
+
+func (a *App) setPairing(name string) {
+	a.mu.Lock()
+	a.pairingName = name
+	a.mu.Unlock()
+}
+
+func (a *App) clearPairing() {
+	a.mu.Lock()
+	a.pairingName = ""
+	a.mu.Unlock()
 }
 
 func (a *App) endSession(s *Session) {
@@ -1052,6 +1287,8 @@ func (a *App) endSession(s *Session) {
 	if a.sess == s {
 		a.sess = nil
 		a.state = "waiting"
+		a.peerName = ""
+		a.peerIP = ""
 	}
 	if a.lastDecoded != nil && a.lastDecoded.Release != nil {
 		a.lastDecoded.Release()
@@ -1063,9 +1300,14 @@ func (a *App) endSession(s *Session) {
 	a.lastRendered = nil
 	a.mu.Unlock()
 	s.close()
-	// Give the media loop a moment, then show the waiting screen again.
+	// Give the media loop a moment, then show the waiting screen again (CLI)
+	// or hide the display window (GUI kernel).
 	time.Sleep(5 * time.Millisecond)
-	a.showWaiting()
+	if a.opts.LazyWindow {
+		a.requestHideDisplay()
+	} else {
+		a.showWaiting()
+	}
 	a.logf("session closed")
 }
 
@@ -1119,7 +1361,14 @@ func (a *App) decodeLoop() {
 		dec, mf, ff = nil, nil, nil
 		curCodec, curW, curH = "", 0, 0
 	}
-	for job := range a.decodeIn {
+	for {
+		var job decodeJob
+		select {
+		case <-a.stopCh:
+			closeDec()
+			return
+		case job = <-a.decodeIn:
+		}
 		s := job.sess
 
 		select {
@@ -1190,8 +1439,8 @@ func (a *App) decodeLoop() {
 		}
 
 		if len(out) > 0 {
-			// Track MFT internal buffering depth: frames fed minus frames out.
-			s.mftBuffered.Add(int64(len(out)) - 1)
+			// MFT internal buffering depth: frames fed minus frames drained.
+			s.mftBuffered.Add(1 - int64(len(out)))
 			if s.mftBuffered.Load() < 0 {
 				s.mftBuffered.Store(0)
 			}
@@ -1201,7 +1450,9 @@ func (a *App) decodeLoop() {
 				}
 			}
 			f := out[len(out)-1]
-			f.CompleteAt = job.frame.CompleteAt
+			if f.CompleteAt.IsZero() {
+				f.CompleteAt = job.frame.CompleteAt
+			}
 			f.DecodedAt = decodedAt
 			a.mu.Lock()
 			if a.lastDecoded != nil && a.lastDecoded.Release != nil {
@@ -1215,10 +1466,12 @@ func (a *App) decodeLoop() {
 			if mf != nil {
 				s.setDecoderPath(mf.Path())
 			}
+		} else {
+			// One input fed, no output drained yet (decoder lookahead/buffering).
+			s.mftBuffered.Add(1)
 		}
 		s.sendDecodeResult(job.frame.FrameID, true)
 	}
-	closeDec()
 }
 
 func (a *App) udpLoop() {
@@ -1226,21 +1479,10 @@ func (a *App) udpLoop() {
 	// so all goroutines block efficiently without busy-polling.
 	_ = a.udpConn.SetReadBuffer(32 << 20)
 	for i := 0; i < 3; i++ {
-		go a.udpReaderLoop()
+		a.bg.Add(1)
+		go func() { defer a.bg.Done(); a.udpReaderLoop() }()
 	}
-	<-a.quitCh()
-}
-
-func (a *App) quitCh() <-chan struct{} {
-	// Close a channel when a.quit fires via stats loop; simple sleep poll:
-	ch := make(chan struct{})
-	go func() {
-		for !a.quit.Load() {
-			time.Sleep(200 * time.Millisecond)
-		}
-		close(ch)
-	}()
-	return ch
+	<-a.stopCh
 }
 
 func (a *App) udpReaderLoop() {
@@ -1301,11 +1543,13 @@ func (a *App) discoveryLoop() {
 	go func() {
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
-		for range t.C {
-			if a.quit.Load() {
+		for {
+			select {
+			case <-a.stopCh:
 				return
+			case <-t.C:
+				broadcast()
 			}
-			broadcast()
 		}
 	}()
 	buf := make([]byte, 1500)
@@ -1328,10 +1572,12 @@ func (a *App) statsLoop() {
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
 	a.lastStatTime = time.Now()
-	for range t.C {
-		a.writeStats()
-		if a.quit.Load() {
+	for {
+		select {
+		case <-a.stopCh:
 			return
+		case <-t.C:
+			a.writeStats()
 		}
 	}
 }
@@ -1493,6 +1739,9 @@ func (a *App) buildStats(updateRates bool) protocol.Stats {
 	a.statMu.Unlock()
 	if decPath != "" {
 		st.DecoderPath = decPath
+		if s != nil {
+			st.DecoderPath = s.decoderPath
+		}
 	}
 	if st.Fps == 0 && s != nil {
 		st.Fps = st.DecodeFps
