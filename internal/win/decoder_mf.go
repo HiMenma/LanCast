@@ -4,6 +4,7 @@ package win
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -36,6 +37,8 @@ var (
 	guidMFMTNominalRange       = guidFromStr("c21b8ee5-b956-4071-8daf-325edf5cab11") // MF_MT_VIDEO_NOMINAL_RANGE
 	guidMFTransformAsyncUnlock = guidFromStr("e5666d6b-3422-4eb6-a421-da7db1f8e207")
 	guidCodecAPILowLatency     = guidFromStr("9c27891a-ed7a-40e1-88e8-b22727a024ee")
+	guidMFTVideoDecoderCat     = guidFromStr("d6c02d4b-6833-45b4-971a-05a4b04bab91") // MFT_CATEGORY_VIDEO_DECODER
+	guidMFTFriendlyNameAttr    = guidFromStr("314ffbae-5b41-4c95-9c19-4e7d586face3") // MFT_FRIENDLY_NAME_Attribute
 )
 
 const (
@@ -52,7 +55,18 @@ const (
 	hrMFNotAccepting                 = 0xc00d36b5
 	hrMFInvalidMediaType             = 0xc00d36b4
 	hrMFTransformTypeNotSet          = 0xc00d6d60
+	mftEnumFlagSyncMFT               = 0x1
+	mftEnumFlagAsyncMFT              = 0x2
+	mftEnumFlagHardware              = 0x4
+	mftEnumFlagSortAndFilter         = 0x40
+	mftEnumFlagAll                   = 0x3f
 )
+
+// mftRegisterTypeInfo mirrors MFT_REGISTER_TYPE_INFO.
+type mftRegisterTypeInfo struct {
+	MajorType GUID
+	SubType   GUID
+}
 
 var (
 	mfOnce sync.Once
@@ -139,6 +153,97 @@ type MFDecoder struct {
 	ptsToFrame             map[uint64]uint32
 }
 
+// activateDecoderMFT activates one IMFActivate into an IMFTransform. The async
+// unlock (and low-latency hint) are set on the activation attributes before
+// ActivateObject, which is what async MFTs actually require.
+func activateDecoderMFT(act uintptr) (uintptr, error) {
+	comSetUINT32(act, &guidMFTransformAsyncUnlock, 1)
+	comSetUINT32(act, &guidCodecAPILowLatency, 1)
+	var mft uintptr
+	hr := comCallHR(act, 33, guidPtr(&iidIMFTransform), uintptr(unsafe.Pointer(&mft))) // ActivateObject
+	if hr < 0 || mft == 0 {
+		return 0, fmt.Errorf("IMFActivate::ActivateObject hr=0x%08x", uint32(hr))
+	}
+	return mft, nil
+}
+
+// mftFriendlyName reads MFT_FRIENDLY_NAME_Attribute from an activation object
+// (IMFAttributes::GetAllocatedString, slot 13) for diagnostics.
+func mftFriendlyName(act uintptr) string {
+	var pwsz uintptr
+	var n uint32
+	hr := comCallHR(act, 13, guidPtr(&guidMFTFriendlyNameAttr), uintptr(unsafe.Pointer(&pwsz)), uintptr(unsafe.Pointer(&n)))
+	if hr < 0 || pwsz == 0 {
+		return ""
+	}
+	defer coTaskMemFree(pwsz)
+	if n > 512 {
+		n = 512
+	}
+	buf := make([]uint16, n+1)
+	readMem(pwsz, unsafe.Pointer(&buf[0]), int(n)*2)
+	return syscall.UTF16ToString(buf)
+}
+
+// enumDecoderMFT enumerates video decoder MFTs for the given input subtype via
+// MFTEnumEx and activates the first working MFT. This is required for codecs
+// that register a MediaCodec activatable class instead of a legacy COM CLSID
+// (e.g. the Microsoft Store HEVC Video Extensions).
+func enumDecoderMFT(subtype *GUID) (uintptr, error) {
+	proc, err := procFromDLL(mfplat, "MFTEnumEx")
+	if err != nil {
+		return 0, err
+	}
+	cat := guidMFTVideoDecoderCat
+	inInfo := mftRegisterTypeInfo{MajorType: guidMFMediaTypeVideo, SubType: *subtype}
+	flagsList := []uint32{
+		mftEnumFlagSyncMFT | mftEnumFlagAsyncMFT | mftEnumFlagHardware | mftEnumFlagSortAndFilter,
+		mftEnumFlagAll | mftEnumFlagSortAndFilter,
+		mftEnumFlagAll,
+	}
+	var details []string
+	for _, flags := range flagsList {
+		var arr uintptr
+		var count uint32
+		r, _, _ := syscall.SyscallN(proc,
+			uintptr(unsafe.Pointer(&cat)), uintptr(flags),
+			uintptr(unsafe.Pointer(&inInfo)), 0,
+			uintptr(unsafe.Pointer(&arr)), uintptr(unsafe.Pointer(&count)))
+		hr := int32(r)
+		if hr < 0 {
+			details = append(details, fmt.Sprintf("flags=0x%x hr=0x%08x", flags, uint32(hr)))
+			continue
+		}
+		if arr == 0 || count == 0 {
+			details = append(details, fmt.Sprintf("flags=0x%x count=0", flags))
+			continue
+		}
+		var outMFT uintptr
+		for i := uint32(0); i < count; i++ {
+			var act uintptr
+			readMem(arr+uintptr(i)*8, unsafe.Pointer(&act), 8)
+			if act == 0 {
+				continue
+			}
+			name := mftFriendlyName(act)
+			if outMFT == 0 {
+				m, aerr := activateDecoderMFT(act)
+				if aerr == nil && m != 0 {
+					outMFT = m
+				} else {
+					details = append(details, fmt.Sprintf("flags=0x%x[%d] %q: %v", flags, i, name, aerr))
+				}
+			}
+			comRelease(act)
+		}
+		coTaskMemFree(arr)
+		if outMFT != 0 {
+			return outMFT, nil
+		}
+	}
+	return 0, fmt.Errorf("no usable MFT (%s)", strings.Join(details, "; "))
+}
+
 // NewMFDecoder creates and configures an MFT decoder on the renderer's D3D11
 // device. codec is "h264" or "hevc".
 func NewMFDecoder(rend *Renderer, codec string, width, height int) (*MFDecoder, error) {
@@ -161,8 +266,14 @@ func NewMFDecoder(rend *Renderer, codec string, width, height int) (*MFDecoder, 
 		subtype = &guidMFVideoFormatHEVC
 	}
 	mft, hr := coCreateInstance(clsid, &iidIMFTransform)
-	if hr < 0 {
-		return nil, fmt.Errorf("mf: CoCreateInstance(%s) hr=0x%08x", codec, uint32(hr))
+	if hr < 0 || mft == 0 {
+		// Legacy CLSID failed (e.g. Store HEVC extension only registers a
+		// MediaCodec activatable class): fall back to MFTEnumEx enumeration.
+		enumMFT, enumErr := enumDecoderMFT(subtype)
+		if enumErr != nil || enumMFT == 0 {
+			return nil, fmt.Errorf("mf: no %s decoder MFT (CoCreateInstance hr=0x%08x; MFTEnumEx: %v)", codec, uint32(hr), enumErr)
+		}
+		mft = enumMFT
 	}
 	d.mft = mft
 
