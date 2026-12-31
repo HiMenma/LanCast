@@ -9,6 +9,10 @@ xcuserdata/
 .DS_Store
 *.xcresult
 
+# Python bytecode
+__pycache__/
+*.pyc
+
 # Runtime logs / captures / large temp streams
 *.log
 tmp/
