@@ -1,4 +1,0 @@
-module LanCastCore {
-header "LanCastCore-Swift.h"
-export *
-}

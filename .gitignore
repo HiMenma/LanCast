@@ -1,5 +1,6 @@
 # Build artifacts
 build/
+.build/
 build-release/
 # CLI receiver bundled as a MyGo platform resource (built by `make build-win`)
 resources/windows-amd64/cli/receiver.exe
