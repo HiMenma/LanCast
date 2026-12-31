@@ -23,7 +23,7 @@
    - `win-com-vtable-ref.md`：**纯 Go 调 COM 的精确 GUID / vtable 槽位号 / x64 结构体字段偏移 / HRESULT / D3DCompile 与 MFCreateMemoryBuffer 模板**——写 `internal/win/` COM 代码前必须查阅并对照这里的槽位号，禁止凭记忆猜 vtable 槽位！若对某个槽位有疑问，自行拉 mingw-w64 头文件复核（WebFetch 工具可拉 `https://raw.githubusercontent.com/mingw-w64/mingw-w64/master/mingw-w64-headers/include/<header>`）。
 
 ## 硬性约束（违反即返工）
-- **所有代码、构建、测试、git commit 都在本工作区内完成**（`/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool`）。只做**本地 commit，不 push、不创建 GitHub 远程仓库**、不动其他仓库。
+- **所有代码、构建、测试、git commit 都在本工作区内完成**（`/Users/menmapro/Documents/GitHub/lan-screen-streaming-tool`）。只做**本地 commit，不 push、不创建 GitHub 远程仓库**、不动其他仓库。
 - Windows 端必须能用 **Mac 交叉编译**：`CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags "-s -w -H windowsgui"`，且**零第三方 Go 依赖**（标准库 `syscall.SyscallN` / `syscall.NewLazyDLL` 全搞定）。不要在 `win-ai` 上安装 Rust/MSVC/任何大型工具链，不要在 Mac 上全局 brew 安装软件。
 - `win-ai` 上**严禁触碰 LanInput**：不停/不重启 `LanInputService`（验收前后确认它 `Running` 且 PID 不变），不碰 `C:\Program Files\LanInput`、`C:\ProgramData\LanInput`、`%LOCALAPPDATA%\LanInput`，不绑端口 `42051` 和 `5353`。
 - 不修改 Mac 和 Windows 的显示分辨率/缩放设置。测试完清理所有测试进程、临时计划任务和临时文件；Windows 只结束我们部署路径下的 `receiver.exe`（按精确 Path 匹配），禁止按通用进程名乱杀。

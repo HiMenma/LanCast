@@ -29,7 +29,7 @@
 
 ## 3. 仓库布局、模块划分与构建
 
-根目录即工作区根：`/Users/menmapro/Documents/Alma/2026-12-30/lan-screen-streaming-tool`。
+根目录即工作区根：`/Users/menmapro/Documents/GitHub/lan-screen-streaming-tool`。
 
 ```
 ├── CLAUDE.md                      # Claude 工作守则（自动加载）
