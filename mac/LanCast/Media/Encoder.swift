@@ -68,8 +68,16 @@ final class VideoEncoder {
         set(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue)
         set(kVTCompressionPropertyKey_AverageBitRate, config.bitrate as CFNumber)
         set(kVTCompressionPropertyKey_ExpectedFrameRate, config.fps as CFNumber)
-        set(kVTCompressionPropertyKey_MaxKeyFrameInterval, 120 as CFNumber)
-        set(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, 2.0 as CFNumber)
+        // IMPORTANT (macOS 27 / M3 AVE): do NOT set
+        // kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration. With that key
+        // set, the hardware encoder turns every frame into an IDR
+        // (HEVCSyncSampleNALUnitType=20, NotSync absent) — measured 3420x2214
+        // HEVC on real desktop content: encode lag P50 142 ms / ~49 fps /
+        // 1.1 Gbps vs 13 ms / 60 fps / 142 Mbps with MaxKeyFrameInterval alone.
+        // MaxKeyFrameInterval counts frames, so fps*2 gives a 2 s natural IDR
+        // cadence at the configured frame rate; on-demand IDR still goes
+        // through ForceKeyFrame.
+        set(kVTCompressionPropertyKey_MaxKeyFrameInterval, max(1, config.fps * 2) as CFNumber)
         set(kVTCompressionPropertyKey_MaxAllowedFrameQP, config.maxQP as CFNumber)
         set(kVTCompressionPropertyKey_ColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2)
         set(kVTCompressionPropertyKey_TransferFunction, kCVImageBufferTransferFunction_ITU_R_709_2)
