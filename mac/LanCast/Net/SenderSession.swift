@@ -71,22 +71,68 @@ final class SenderSession {
     var onSnapshotDone: ((SnapshotDoneMsg) -> Void)?
     var onRemoteStats: ((StatsMsg) -> Void)?
 
-    private var tcp: TCPChannel?
-    private var udp: UDPSocket?
-    private var keyPair: X25519KeyPair?
-    private var nonceA: Data?
-    private var keys: SessionKeys?
-    private var core: SenderCore?
-    private var pendingPin: String?
-    private var closed = false
-    private var pingTimer: DispatchSourceTimer?
-    private var statsTimer: DispatchSourceTimer?
+    // Shared session state (guarded by stateLock). The media queues, the TCP
+    // control queue and the main thread all touch these fields, so every access
+    // goes through the locked computed properties / helpers below.
+    private let stateLock = NSLock()
+    private var _tcp: TCPChannel?
+    private var _udp: UDPSocket?
+    private var _keyPair: X25519KeyPair?
+    private var _nonceA: Data?
+    private var _keys: SessionKeys?
+    private var _core: SenderCore?
+    private var _pendingPin: String?
+    private var _closed = false
+    private var _pingTimer: DispatchSourceTimer?
+    private var _statsTimer: DispatchSourceTimer?
+    private var tcp: TCPChannel? {
+        get { stateLock.lock(); defer { stateLock.unlock() }; return _tcp }
+        set { stateLock.lock(); _tcp = newValue; stateLock.unlock() }
+    }
+    private var udp: UDPSocket? {
+        get { stateLock.lock(); defer { stateLock.unlock() }; return _udp }
+        set { stateLock.lock(); _udp = newValue; stateLock.unlock() }
+    }
+    private var keyPair: X25519KeyPair? {
+        get { stateLock.lock(); defer { stateLock.unlock() }; return _keyPair }
+        set { stateLock.lock(); _keyPair = newValue; stateLock.unlock() }
+    }
+    private var nonceA: Data? {
+        get { stateLock.lock(); defer { stateLock.unlock() }; return _nonceA }
+        set { stateLock.lock(); _nonceA = newValue; stateLock.unlock() }
+    }
+    private var keys: SessionKeys? {
+        get { stateLock.lock(); defer { stateLock.unlock() }; return _keys }
+        set { stateLock.lock(); _keys = newValue; stateLock.unlock() }
+    }
+    private var core: SenderCore? {
+        get { stateLock.lock(); defer { stateLock.unlock() }; return _core }
+        set { stateLock.lock(); _core = newValue; stateLock.unlock() }
+    }
+    private var pendingPin: String? {
+        get { stateLock.lock(); defer { stateLock.unlock() }; return _pendingPin }
+        set { stateLock.lock(); _pendingPin = newValue; stateLock.unlock() }
+    }
+    private var closed: Bool {
+        get { stateLock.lock(); defer { stateLock.unlock() }; return _closed }
+        set { stateLock.lock(); _closed = newValue; stateLock.unlock() }
+    }
+    private var pingTimer: DispatchSourceTimer? {
+        get { stateLock.lock(); defer { stateLock.unlock() }; return _pingTimer }
+        set { stateLock.lock(); _pingTimer = newValue; stateLock.unlock() }
+    }
+    private var statsTimer: DispatchSourceTimer? {
+        get { stateLock.lock(); defer { stateLock.unlock() }; return _statsTimer }
+        set { stateLock.lock(); _statsTimer = newValue; stateLock.unlock() }
+    }
     private var startedAt = Date()
 
     // Telemetry (guarded by lock)
     private let lock = NSLock()
     private var snap = SenderStatsSnapshot()
     private var pendingFrames = 0
+    private var backpressured = false
+    private let bpQueue = DispatchQueue(label: "lancast.sender.bp", qos: .userInteractive)
     private var windowStart = Date()
     private var windowFrames = 0
     private var windowBytes: UInt64 = 0
@@ -159,8 +205,12 @@ final class SenderSession {
     }
 
     func submitPIN(_ pin: String) {
-        pendingPin = pin
-        sendAuthPIN()
+        // Serialize with the TCP control queue where keys/tcp are normally used.
+        tcpQueue.async { [weak self] in
+            guard let self = self, !self.closed else { return }
+            self.pendingPin = pin
+            self.sendAuthPIN()
+        }
     }
 
     private func sendAuthPIN() {
@@ -307,8 +357,9 @@ final class SenderSession {
             snap.clockOffsetUs = offset
         }
         snap.rttMs = Double(rtt) / 1000.0
+        let curOffset = snap.clockOffsetUs
         lock.unlock()
-        tcp?.sendJSON(Proto.msgClockSync, ClockSyncMsg(offsetUs: snap.clockOffsetUs, rttUs: Int64(rtt)))
+        tcp?.sendJSON(Proto.msgClockSync, ClockSyncMsg(offsetUs: curOffset, rttUs: Int64(rtt)))
     }
 
     /// Called from the encoder callback with one Annex B frame. Encoded
@@ -319,17 +370,23 @@ final class SenderSession {
         guard !closed, core != nil else { return }
         lock.lock()
         pendingFrames += 1
-        let backedUp = pendingFrames >= 2
+        // Edge-triggered: only notify on the transition into backpressure.
+        // Enqueue while holding `lock` so notifications stay in transition order.
+        if !backpressured && pendingFrames >= 2 {
+            backpressured = true
+            bpQueue.async { [weak self] in self?.onBackpressure?(true) }
+        }
         lock.unlock()
-        if backedUp { onBackpressure?(true) }
         senderQueue.async { [weak self] in
             guard let self = self else { return }
             self.sendFrameSync(annexB: annexB, isIDR: isIDR, ptsUs: ptsUs)
             self.lock.lock()
             self.pendingFrames -= 1
-            let relieved = self.pendingFrames < 2
+            if self.backpressured && self.pendingFrames < 2 {
+                self.backpressured = false
+                self.bpQueue.async { [weak self] in self?.onBackpressure?(false) }
+            }
             self.lock.unlock()
-            if relieved { self.onBackpressure?(false) }
         }
     }
 
@@ -337,13 +394,21 @@ final class SenderSession {
         guard !closed, let core = core, let udp = udp else { return }
         do {
             let (_, packets) = try core.prepareFrame(annexB: annexB, isIDR: isIDR, ptsUs: ptsUs)
-            let startMach = mach_absolute_time()
             let n = packets.count
-            // Pure busy-wait micro-pacing (~700 Mbps burst): smooths the frame
-            // across ~2-3 ms with zero OS timer coarsening stalls.
-            let burstBytesPerSec = 700_000_000.0 / 8.0
-            let spanSec = min(0.006, Double(n * Proto.packetSize) / burstBytesPerSec)
-            let spanMach = UInt64(spanSec * 1_000_000_000.0 * Double(machTimebaseDenom) / Double(machTimebaseNumer))
+            // Micro-burst pacing mirroring internal/stream/pacer.go: rate is
+            // max(bitrate*1.3, 5 Mbps) and one frame's packets are spread over
+            // at most 4 ms. mach_wait_until sleeps instead of busy-waiting on the
+            // send queue; small bursts below 200 µs of schedule are sent back to
+            // back so timer granularity never stalls the frame.
+            let rateBps = max(Double(config.bitrate) * 1.3, 5_000_000)
+            var intervalSec = Double(Proto.packetSize) / (rateBps / 8.0)
+            if n > 1 {
+                let maxInterval = 0.004 / Double(n - 1)
+                if intervalSec > maxInterval { intervalSec = maxInterval }
+            }
+            let ticksPerNs = Double(machTimebaseDenom) / Double(machTimebaseNumer)
+            let startMach = mach_absolute_time()
+            let waitThreshold = UInt64(200_000.0 * ticksPerNs)
             for i in 0..<n {
                 let pkt = packets[i]
                 if config.simulateLoss > 0 && Double.random(in: 0..<1) < config.simulateLoss {
@@ -353,17 +418,16 @@ final class SenderSession {
                     continue
                 }
                 if !udp.send(pkt, ip: config.host, port: config.udpPort) {
-                    // Non-blocking send returned ENOBUFS (driver TX ring full):
-                    // retry once immediately after a tiny spin.
-                    usleep(100)
-                    _ = udp.send(pkt, ip: config.host, port: config.udpPort)
                     lock.lock()
                     snap.enobufs += 1
                     lock.unlock()
                 }
-                if n > 1 && i + 1 < n {
-                    let target = startMach + UInt64(Double(spanMach) * Double(i + 1) / Double(n - 1))
-                    while mach_absolute_time() < target { }
+                if i + 1 < n && intervalSec > 0 {
+                    let target = startMach + UInt64(Double(i + 1) * intervalSec * 1_000_000_000.0 * ticksPerNs)
+                    let now = mach_absolute_time()
+                    if target > now + waitThreshold {
+                        mach_wait_until(target)
+                    }
                 }
             }
             lock.lock()
@@ -382,6 +446,7 @@ final class SenderSession {
 
     private func updateStats() {
         guard let core = core else { return }
+        let cs = core.stats()
         let now = Date()
         let dt = now.timeIntervalSince(windowStart)
         lock.lock()
@@ -392,13 +457,13 @@ final class SenderSession {
             windowBytes = 0
             windowStart = now
         }
-        snap.framesSent = core.framesSent
-        snap.packetsSent = core.packetsSent
-        snap.bytesSent = core.bytesSent
-        snap.retxCount = core.retxCount
-        snap.nackReceived = core.nackReceived
-        snap.idrReqReceived = core.idrReqReceived
-        snap.idrForced = core.idrForced
+        snap.framesSent = cs.framesSent
+        snap.packetsSent = cs.packetsSent
+        snap.bytesSent = cs.bytesSent
+        snap.retxCount = cs.retxCount
+        snap.nackReceived = cs.nackReceived
+        snap.idrReqReceived = cs.idrReqReceived
+        snap.idrForced = cs.idrForced
         if !encodeMsSamples.isEmpty {
             snap.encodeMsAvg = encodeMsSamples.reduce(0, +) / Double(encodeMsSamples.count)
         }
@@ -413,13 +478,19 @@ final class SenderSession {
     }
 
     func close(reason: String = "sender-stop") {
-        if closed { return }
-        closed = true
-        pingTimer?.cancel(); pingTimer = nil
-        statsTimer?.cancel(); statsTimer = nil
-        tcp?.sendJSON(Proto.msgGoodbye, GoodbyeMsg(reason: reason))
-        tcp?.close()
-        udp?.close()
+        stateLock.lock()
+        let alreadyClosed = _closed
+        _closed = true
+        let pt = _pingTimer; let st = _statsTimer
+        _pingTimer = nil; _statsTimer = nil
+        let t = _tcp; let u = _udp
+        _core = nil
+        stateLock.unlock()
+        if alreadyClosed { return }
+        pt?.cancel(); st?.cancel()
+        t?.sendJSON(Proto.msgGoodbye, GoodbyeMsg(reason: reason))
+        t?.close()
+        u?.close()
         lock.lock()
         snap.state = "closed"
         lock.unlock()
@@ -427,16 +498,21 @@ final class SenderSession {
     }
 
     private func fail(_ msg: String) {
-        if closed { return }
+        stateLock.lock()
+        if _closed { stateLock.unlock(); return }
+        _closed = true
+        let pt = _pingTimer; let st = _statsTimer
+        _pingTimer = nil; _statsTimer = nil
+        let t = _tcp; let u = _udp
+        stateLock.unlock()
         lock.lock()
         snap.state = "failed"
         snap.lastError = msg
         lock.unlock()
         emit(.failed(msg))
-        tcp?.close()
-        udp?.close()
-        pingTimer?.cancel(); pingTimer = nil
-        statsTimer?.cancel(); statsTimer = nil
+        t?.close()
+        u?.close()
+        pt?.cancel(); st?.cancel()
     }
 
     private func emit(_ s: SenderState) {

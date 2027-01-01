@@ -91,11 +91,13 @@ final class VideoEncoder {
     }
 
     func encode(pixelBuffer: CVPixelBuffer, ptsUs: UInt64) -> OSStatus {
-        guard let session = session else { return -1 }
+        // Hold `lock` across the encode call so invalidate() can never tear the
+        // session down while VideoToolbox is using it.
         lock.lock()
+        defer { lock.unlock() }
+        guard let session = session else { return -1 }
         let force = forceIDRFlag
         forceIDRFlag = false
-        lock.unlock()
         var props: CFDictionary? = nil
         if force {
             props = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary
@@ -108,11 +110,14 @@ final class VideoEncoder {
     }
 
     func invalidate() {
-        if let s = session {
+        lock.lock()
+        let s = session
+        session = nil
+        lock.unlock()
+        if let s = s {
             VTCompressionSessionCompleteFrames(s, untilPresentationTimeStamp: .invalid)
             VTCompressionSessionInvalidate(s)
         }
-        session = nil
     }
 
     func handleOutput(status: OSStatus, sampleBuffer: CMSampleBuffer?) {

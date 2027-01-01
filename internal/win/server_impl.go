@@ -310,7 +310,7 @@ type App struct {
 	pairingName  string
 	deviceName   string
 	localIP      string
-	lastDecoded  *decoderapi.DecodedFrame
+	decodedQueue []*decoderapi.DecodedFrame
 	lastRendered *decoderapi.DecodedFrame
 	state        string
 	waitingY     []byte
@@ -402,9 +402,16 @@ func (a *App) supportedCodecs() []string {
 	case "ffmpeg":
 		return []string{"hevc"}
 	case "mf":
+		if mfCodecAvailable("hevc") {
+			return []string{"hevc", "h264"}
+		}
 		return []string{"h264"}
 	}
-	// auto: MF H.264 is the low-latency default; HEVC is available via FFmpeg.
+	// auto: hardware HEVC first (M3 encodes 4K60 HEVC with far more headroom
+	// than H.264), then hardware H.264, then FFmpeg HEVC as a fallback.
+	if mfCodecAvailable("hevc") {
+		return []string{"hevc", "h264"}
+	}
 	return []string{"h264", "hevc"}
 }
 
@@ -417,34 +424,58 @@ func (a *App) selectCodec(senderCodecs []string, want, codecPref, decoderPref st
 		}
 		return false
 	}
-	supportsH264 := decoderPref != "ffmpeg"
-	// win-ai has no Microsoft HEVC MFT extension installed (CLSID not registered,
-	// 0x80040154); HEVC therefore uses the FFmpeg d3d11va pipe backend on this
-	// machine (or explicit decoderPref=ffmpeg). Auto prefers H.264/MF low-latency.
-	supportsHEVC := decoderPref != "mf"
-	if want != "" && want != "auto" {
-		if want == "h264" && supportsH264 && has(senderCodecs, "h264") {
+	// Hardware decode via Media Foundation when an MFT is available for the
+	// codec; FFmpeg (d3d11va pipe) is only used when explicitly requested or
+	// when no MF decoder exists for HEVC.
+	mfH264 := decoderPref != "ffmpeg" && mfCodecAvailable("h264")
+	mfHEVC := decoderPref != "ffmpeg" && mfCodecAvailable("hevc")
+	ffHEVC := decoderPref != "mf"
+	pickHEVC := func() (string, string) {
+		if !has(senderCodecs, "hevc") {
+			return "", ""
+		}
+		if mfHEVC {
+			return "hevc", "mf"
+		}
+		if ffHEVC {
+			return "hevc", "ffmpeg"
+		}
+		return "", ""
+	}
+	pickH264 := func() (string, string) {
+		if mfH264 && has(senderCodecs, "h264") {
 			return "h264", "mf"
 		}
-		if want == "hevc" && supportsHEVC && has(senderCodecs, "hevc") {
-			return "hevc", "ffmpeg"
+		return "", ""
+	}
+	if want != "" && want != "auto" {
+		switch want {
+		case "h264":
+			if c, d := pickH264(); c != "" {
+				return c, d
+			}
+		case "hevc":
+			if c, d := pickHEVC(); c != "" {
+				return c, d
+			}
 		}
 	}
 	switch codecPref {
 	case "h264":
-		if supportsH264 && has(senderCodecs, "h264") {
-			return "h264", "mf"
+		if c, d := pickH264(); c != "" {
+			return c, d
 		}
 	case "hevc":
-		if supportsHEVC && has(senderCodecs, "hevc") {
-			return "hevc", "ffmpeg"
+		if c, d := pickHEVC(); c != "" {
+			return c, d
 		}
 	}
-	if supportsH264 && has(senderCodecs, "h264") {
-		return "h264", "mf"
+	// auto: prefer hardware HEVC for the smoothest 4K60, then hardware H.264.
+	if c, d := pickHEVC(); c != "" {
+		return c, d
 	}
-	if supportsHEVC && has(senderCodecs, "hevc") {
-		return "hevc", "ffmpeg"
+	if c, d := pickH264(); c != "" {
+		return c, d
 	}
 	return "", ""
 }
@@ -638,6 +669,17 @@ func runServer(opts ServerOptions, ready chan<- error, stopCh <-chan struct{}, k
 		a.showWaiting()
 	}
 
+	// Pre-warm the decoder capability probe off the connection path: the first
+	// MFT enumeration/activation can take seconds (Store extensions load
+	// lazily), and handleConn consults mfCodecAvailable during negotiation.
+	mfLog = a.logf
+	go func() {
+		t0 := time.Now()
+		h264OK := mfCodecAvailable("h264")
+		hevcOK := mfCodecAvailable("hevc")
+		a.logf("decoder probe: mf h264=%v hevc=%v in %d ms", h264OK, hevcOK, time.Since(t0).Milliseconds())
+	}()
+
 	// Background loops.
 	a.bg.Add(5)
 	go func() { defer a.bg.Done(); a.tcpLoop() }()
@@ -822,10 +864,7 @@ func (a *App) shutdown() {
 	s := a.sess
 	a.sess = nil
 	a.state = "stopped"
-	if a.lastDecoded != nil && a.lastDecoded.Release != nil {
-		a.lastDecoded.Release()
-	}
-	a.lastDecoded = nil
+	a.releaseDecodedQueueLocked()
 	if a.lastRendered != nil && a.lastRendered.Release != nil {
 		a.lastRendered.Release()
 	}
@@ -849,11 +888,37 @@ func (a *App) shutdown() {
 	}
 }
 
-// uiTick processes pending snapshots and renders the latest decoded frame.
+// maxDecodedQueue bounds the decoded-frame queue between the decode loop and
+// the vsync-paced render loop. The render loop always presents the newest
+// frame and releases older queued ones, so the queue only absorbs bursts
+// (never adds steady-state latency); the cap guards against runaway memory.
+const maxDecodedQueue = 3
+
+// releaseDecodedQueueLocked frees queued decoded frames. Caller holds a.mu.
+func (a *App) releaseDecodedQueueLocked() {
+	for _, f := range a.decodedQueue {
+		if f != nil && f.Release != nil {
+			f.Release()
+		}
+	}
+	a.decodedQueue = nil
+}
+
+// uiTick renders the newest decoded frame (latest-frame semantics: older queued
+// frames are released unpresented, so latency stays at one vsync instead of
+// growing when capture and display clocks drift apart).
 func (a *App) uiTick() {
 	a.mu.Lock()
-	f := a.lastDecoded
-	a.lastDecoded = nil
+	var f *decoderapi.DecodedFrame
+	if n := len(a.decodedQueue); n > 0 {
+		f = a.decodedQueue[n-1]
+		for _, old := range a.decodedQueue[:n-1] {
+			if old != nil && old.Release != nil {
+				old.Release()
+			}
+		}
+		a.decodedQueue = nil
+	}
 	a.mu.Unlock()
 	if f != nil {
 		if a.rend == nil {
@@ -1290,10 +1355,7 @@ func (a *App) endSession(s *Session) {
 		a.peerName = ""
 		a.peerIP = ""
 	}
-	if a.lastDecoded != nil && a.lastDecoded.Release != nil {
-		a.lastDecoded.Release()
-	}
-	a.lastDecoded = nil
+	a.releaseDecodedQueueLocked()
 	if a.lastRendered != nil && a.lastRendered.Release != nil {
 		a.lastRendered.Release()
 	}
@@ -1379,7 +1441,8 @@ func (a *App) decodeLoop() {
 		if dec == nil || curCodec != s.codec || curW != s.width || curH != s.height {
 			closeDec()
 			var err error
-			useFFmpeg := a.opts.DecoderPref == "ffmpeg" || s.codec == "hevc" || s.forceFFmpeg.Load()
+			mfLog = a.logf
+			useFFmpeg := a.opts.DecoderPref == "ffmpeg" || s.forceFFmpeg.Load()
 			if useFFmpeg {
 				ff, err = NewFFmpegDecoder(a.rend, a.opts.FFmpegPath, s.codec, s.width, s.height)
 				dec = ff
@@ -1444,25 +1507,29 @@ func (a *App) decodeLoop() {
 			if s.mftBuffered.Load() < 0 {
 				s.mftBuffered.Store(0)
 			}
-			for i := 0; i < len(out)-1; i++ {
-				if out[i].Release != nil {
-					out[i].Release()
+			// Queue every decoded frame in order for the render loop. The UI
+			// pops one frame per Present (vsync paced); a small cap bounds latency
+			// and only drops the oldest frame if the display falls far behind.
+			for _, f := range out {
+				if f.CompleteAt.IsZero() {
+					f.CompleteAt = job.frame.CompleteAt
+				}
+				f.DecodedAt = decodedAt
+			}
+			last := out[len(out)-1]
+			a.mu.Lock()
+			a.decodedQueue = append(a.decodedQueue, out...)
+			for len(a.decodedQueue) > maxDecodedQueue {
+				old := a.decodedQueue[0]
+				a.decodedQueue = a.decodedQueue[1:]
+				if old != nil && old.Release != nil {
+					old.Release()
 				}
 			}
-			f := out[len(out)-1]
-			if f.CompleteAt.IsZero() {
-				f.CompleteAt = job.frame.CompleteAt
-			}
-			f.DecodedAt = decodedAt
-			a.mu.Lock()
-			if a.lastDecoded != nil && a.lastDecoded.Release != nil {
-				a.lastDecoded.Release()
-			}
-			a.lastDecoded = f
 			a.mu.Unlock()
 			s.framesDecoded.Add(uint64(len(out)))
-			s.texW.Store(int32(f.TexW))
-			s.texH.Store(int32(f.TexH))
+			s.texW.Store(int32(last.TexW))
+			s.texH.Store(int32(last.TexH))
 			if mf != nil {
 				s.setDecoderPath(mf.Path())
 			}

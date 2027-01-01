@@ -31,7 +31,14 @@ final class SenderPipeline {
     let options: Options
     let sender: SenderSession
     let capture = CaptureController()
-    private var encoder: VideoEncoder?
+    // Shared pipeline state (guarded by slotLock): the encoder reference is
+    // read from the IDR callback (send/feedback queues), the drain loop and the
+    // main thread; `stopped` is read from the synthetic source thread.
+    private var _encoder: VideoEncoder?
+    private var encoder: VideoEncoder? {
+        get { slotLock.lock(); defer { slotLock.unlock() }; return _encoder }
+        set { slotLock.lock(); _encoder = newValue; slotLock.unlock() }
+    }
     private let encodeQueue = DispatchQueue(label: "lancast.encoder", qos: .userInteractive)
     private let slotLock = NSLock()
     private var slot: (CVPixelBuffer, UInt64)?
@@ -44,7 +51,11 @@ final class SenderPipeline {
     private var started = false
     private var synthTimer: DispatchSourceTimer?
     private var synthSourceObj: FastPatternSource?
-    private var stopped = false
+    private var _stopped = false
+    private var stopped: Bool {
+        get { slotLock.lock(); defer { slotLock.unlock() }; return _stopped }
+        set { slotLock.lock(); _stopped = newValue; slotLock.unlock() }
+    }
 
     var onState: ((SenderState) -> Void)?
     var onSnapshotDone: ((SnapshotDoneMsg) -> Void)?
@@ -69,17 +80,20 @@ final class SenderPipeline {
         self.sender.onState = { [weak self] s in self?.handleSenderState(s) }
         self.sender.onForceIDR = { [weak self] in self?.encoder?.forceNextKeyFrame() }
         self.sender.onBackpressure = { [weak self] busy in
-            self?.slotLock.lock()
-            self?.backpressure = busy
-            if !busy, let item = self?.slot {
-                // Resume draining on encodeQueue.
-                self?.slot = nil
-                self?.slotLock.unlock()
-                self?.encodeQueue.async { [weak self] in self?.encodeItem(item) }
-                self?.slotLock.lock()
-                self?.backpressure = busy
+            guard let self = self else { return }
+            var startDrain = false
+            self.slotLock.lock()
+            self.backpressure = busy
+            // Resume through the single drain loop so frames are never encoded
+            // out of order and only one drain runs at a time.
+            if !busy && !self.draining && self.slot != nil {
+                self.draining = true
+                startDrain = true
             }
-            self?.slotLock.unlock()
+            self.slotLock.unlock()
+            if startDrain {
+                self.encodeQueue.async { [weak self] in self?.drain() }
+            }
         }
         self.sender.onSnapshotDone = { [weak self] d in self?.onSnapshotDone?(d) }
         self.sender.onRemoteStats = { [weak self] st in self?.onRemoteStats?(st) }
@@ -185,12 +199,15 @@ final class SenderPipeline {
 
     private func captureFrame(_ pb: CVPixelBuffer, ptsUs: UInt64) {
         slotLock.lock()
-        if let old = slot?.0 {
+        if slot != nil {
             droppedFrames += 1
         }
         slot = (pb, ptsUs)
-        let start = !draining
-        if start { draining = true }
+        var start = false
+        if !draining && !backpressure {
+            draining = true
+            start = true
+        }
         slotLock.unlock()
         if start {
             encodeQueue.async { [weak self] in self?.drain() }
@@ -244,15 +261,19 @@ final class SenderPipeline {
     }
 
     func stop() {
-        if stopped { return }
-        stopped = true
+        slotLock.lock()
+        if _stopped {
+            slotLock.unlock()
+            return
+        }
+        _stopped = true
+        let enc = _encoder
+        _encoder = nil
+        slot = nil
+        slotLock.unlock()
         synthTimer?.cancel(); synthTimer = nil
         capture.stop()
         sender.close()
-        encoder?.invalidate()
-        encoder = nil
-        slotLock.lock()
-        slot = nil
-        slotLock.unlock()
+        enc?.invalidate()
     }
 }

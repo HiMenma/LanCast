@@ -3,13 +3,24 @@ import Foundation
 import Darwin
 
 final class UDPSocket {
-    private(set) var fd: Int32 = -1
+    // fd/closed/enobufsCount are touched from the send queues (media + feedback)
+    // and from close() on the main thread, so they are guarded by `lock`.
+    private let lock = NSLock()
+    private var _fd: Int32 = -1
+    var fd: Int32 {
+        lock.lock(); defer { lock.unlock() }
+        return _fd
+    }
     private var source: DispatchSourceRead?
     let queue: DispatchQueue
     private(set) var localPort: UInt16 = 0
     var onPacket: ((Data, sockaddr_in) -> Void)?
-    private var closed = false
-    var enobufsCount: UInt64 = 0
+    private var _closed = false
+    private var _enobufsCount: UInt64 = 0
+    var enobufsCount: UInt64 {
+        lock.lock(); defer { lock.unlock() }
+        return _enobufsCount
+    }
 
     init?(bindPort: UInt16, queue: DispatchQueue, reuseAddr: Bool = true, broadcast: Bool = false, rcvBuf: Int = 8 << 20, sndBuf: Int = 4 << 20) {
         self.queue = queue
@@ -53,22 +64,29 @@ final class UDPSocket {
             }
         }
         self.localPort = UInt16(bigEndian: bound.sin_port)
-        self.fd = s
+        self._fd = s
         let src = DispatchSource.makeReadSource(fileDescriptor: s, queue: queue)
         src.setEventHandler { [weak self] in
             self?.drain()
         }
         src.setCancelHandler { [weak self] in
-            guard let self = self, self.fd >= 0 else { return }
-            Darwin.close(self.fd)
-            self.fd = -1
+            guard let self = self else { return }
+            self.lock.lock()
+            let f = self._fd
+            self._fd = -1
+            self.lock.unlock()
+            if f >= 0 { Darwin.close(f) }
         }
         self.source = src
         src.resume()
     }
 
     private func drain() {
-        if closed { return }
+        lock.lock()
+        let closed = _closed
+        let fd = _fd
+        lock.unlock()
+        if closed || fd < 0 { return }
         var buf = [UInt8](repeating: 0, count: 2048)
         var batch = 0
         while batch < 1024 {
@@ -106,7 +124,10 @@ final class UDPSocket {
 
     @discardableResult
     func send(_ data: Data, to addr: sockaddr_in) -> Bool {
-        if fd < 0 { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        if _closed || _fd < 0 { return false }
+        let fd = _fd
         var a = addr
         let n = data.withUnsafeBytes { raw -> Int in
             withUnsafePointer(to: &a) { ap in
@@ -135,17 +156,23 @@ final class UDPSocket {
                     }
                 }
             }
-            if m != data.count { enobufsCount += 1 }
+            if m != data.count { _enobufsCount += 1 }
             return m == data.count
         }
         return n == data.count
     }
 
     func close() {
-        if closed { return }
-        closed = true
-        source?.cancel()
+        lock.lock()
+        if _closed {
+            lock.unlock()
+            return
+        }
+        _closed = true
+        let src = source
         source = nil
+        lock.unlock()
+        src?.cancel()
     }
 
     deinit {

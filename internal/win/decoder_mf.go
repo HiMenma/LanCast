@@ -71,7 +71,58 @@ type mftRegisterTypeInfo struct {
 var (
 	mfOnce sync.Once
 	mfErr  error
+
+	// mfLog receives decoder diagnostics from NewMFDecoder; the App wires it to
+	// its file logger before creating decoders.
+	mfLog = func(format string, args ...any) {}
 )
+
+// mfCodecAvailable reports whether a Media Foundation decoder MFT can be
+// created for codec ("h264" or "hevc") on this machine. The result is cached
+// because negotiation runs once per connection.
+func mfCodecAvailable(codec string) bool {
+	mfAvailMu.Lock()
+	if v, ok := mfAvailCache[codec]; ok {
+		mfAvailMu.Unlock()
+		return v
+	}
+	mfAvailMu.Unlock()
+	ok := probeMFDecoder(codec)
+	mfAvailMu.Lock()
+	mfAvailCache[codec] = ok
+	mfAvailMu.Unlock()
+	return ok
+}
+
+var (
+	mfAvailMu    sync.Mutex
+	mfAvailCache = map[string]bool{}
+)
+
+// probeMFDecoder creates and immediately releases a decoder MFT for codec
+// without touching a D3D device. It mirrors the lookup order of NewMFDecoder:
+// legacy CLSID for H.264, then MFTEnumEx for MediaCodec-registered decoders
+// (e.g. the Store HEVC Video Extensions).
+func probeMFDecoder(codec string) bool {
+	if err := mfStartup(); err != nil {
+		return false
+	}
+	if codec == "h264" {
+		if mft, hr := coCreateInstance(&clsidMSH264DecoderMFT, &iidIMFTransform); hr >= 0 && mft != 0 {
+			comRelease(mft)
+			return true
+		}
+	}
+	subtype := &guidMFVideoFormatHEVC
+	if codec == "h264" {
+		subtype = &guidMFVideoFormatH264
+	}
+	if mft, err := enumDecoderMFT(subtype); err == nil && mft != 0 {
+		comRelease(mft)
+		return true
+	}
+	return false
+}
 
 func mfStartup() error {
 	mfOnce.Do(func() {
@@ -389,15 +440,27 @@ func NewMFDecoder(rend *Renderer, codec string, width, height int) (*MFDecoder, 
 	var isi mftInputStreamInfo
 	comCallHR(mft, 6, 0, uintptr(unsafe.Pointer(&isi)))
 
-	// Low latency mode via ICodecAPI: CODECAPI_AVLowLatencyMode requires
-	// VARIANT{VT_UI4, ulVal=1} (VT_BOOL returns E_INVALIDARG 0x80070057 on
-	// the Windows H.264 MFT and silently leaves its 16-frame lookahead on).
-	if capi, hr := comQI(mft, &iidICodecAPI); hr >= 0 && capi != 0 {
-		var pv [24]byte
-		pv[0] = 19 // VT_UI4
-		pv[8] = 1  // ulVal = 1
-		comCallHR(capi, 9, guidPtr(&guidCodecAPILowLatency), uintptr(unsafe.Pointer(&pv[0])))
+	// Low latency mode via ICodecAPI: CODECAPI_AVLowLatencyMode keeps the MFT
+	// from buffering a multi-frame lookahead (the H.264 decoder otherwise holds
+	// ~5 frames, adding ~80 ms and jitter). Try the documented VT_BOOL variant
+	// first, then VT_UI4, and read the value back for the log.
+	if capi, qhr := comQI(mft, &iidICodecAPI); qhr >= 0 && capi != 0 {
+		var boolVar [24]byte
+		boolVar[0] = 11 // VT_BOOL
+		boolVar[8] = 0xFF
+		boolVar[9] = 0xFF // VARIANT_TRUE (-1)
+		h1 := comCallHR(capi, 9, guidPtr(&guidCodecAPILowLatency), uintptr(unsafe.Pointer(&boolVar[0])))
+		var uintVar [24]byte
+		uintVar[0] = 19 // VT_UI4
+		uintVar[8] = 1  // ulVal = 1
+		h2 := comCallHR(capi, 9, guidPtr(&guidCodecAPILowLatency), uintptr(unsafe.Pointer(&uintVar[0])))
+		var got [24]byte
+		h3 := comCallHR(capi, 8, guidPtr(&guidCodecAPILowLatency), uintptr(unsafe.Pointer(&got[0])))
+		mfLog("mf decoder %s: lowlatency vtBool=0x%08x vtUI4=0x%08x get=0x%08x vt=%d val=%d maxLookahead=%d",
+			codec, uint32(h1), uint32(h2), uint32(h3), uint16(got[0])|uint16(got[1])<<8, got[8], isi.MaxLookahead)
 		comRelease(capi)
+	} else {
+		mfLog("mf decoder %s: ICodecAPI unavailable hr=0x%08x maxLookahead=%d", codec, uint32(qhr), isi.MaxLookahead)
 	}
 
 	comCallHR(mft, 23, mfMsgBeginStreaming, 0)

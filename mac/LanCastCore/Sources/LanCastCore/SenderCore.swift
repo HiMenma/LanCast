@@ -95,31 +95,52 @@ public struct FeedbackResult {
     public var retxCount: Int = 0
 }
 
+/// Immutable snapshot of SenderCore counters, safe to read from any thread.
+public struct SenderCoreStats {
+    public var retxCount: UInt64 = 0
+    public var nackReceived: UInt64 = 0
+    public var idrReqReceived: UInt64 = 0
+    public var idrForced: UInt64 = 0
+    public var framesSent: UInt64 = 0
+    public var packetsSent: UInt64 = 0
+    public var bytesSent: UInt64 = 0
+    public var lastFrameID: UInt32 = 0
+}
+
 /// Sender-side session core: frame numbering, packet sequence numbering,
 /// encryption, the 4096-entry retransmission ring, NACK lookup, IDR request
 /// de-duplication / 500 ms debounce and pacing math.
+///
+/// Threading: `prepareFrame` runs on the send queue while `handleFeedback` and
+/// `requestIDR` run on the UDP feedback queue (and the TCP control path). Every
+/// mutable field is guarded by `lock`; `prepareLock` serializes packetization
+/// and sealing outside `lock` so feedback handling is never blocked behind the
+/// heavy FEC/AES work of a frame.
 public final class SenderCore {
     public let keys: SessionKeys
-    public var epoch: UInt32
-    public var k: Int
-    public var mP: Int
-    public var mIDR: Int
+    public let epoch: UInt32
+    public let k: Int
+    public let mP: Int
+    public let mIDR: Int
 
-    public private(set) var nextFrameID: UInt32 = 1
+    private let lock = NSLock()
+    private let prepareLock = NSLock()
+
+    private var nextFrameID: UInt32 = 1
     private var nextSeq: UInt64 = 1
     private var retxRing: [UInt64: Data] = [:]
     private var retxOrder: [UInt64] = []
     private var retxHead = 0
     private var seenIDRRequestIDs = Set<UInt64>()
     private var lastForceIDRNs: UInt64 = 0
-    public private(set) var retxCount: UInt64 = 0
-    public private(set) var nackReceived: UInt64 = 0
-    public private(set) var idrReqReceived: UInt64 = 0
-    public private(set) var idrForced: UInt64 = 0
-    public private(set) var framesSent: UInt64 = 0
-    public private(set) var packetsSent: UInt64 = 0
-    public private(set) var bytesSent: UInt64 = 0
-    public private(set) var lastFrameID: UInt32 = 0
+    private var retxCount: UInt64 = 0
+    private var nackReceived: UInt64 = 0
+    private var idrReqReceived: UInt64 = 0
+    private var idrForced: UInt64 = 0
+    private var framesSent: UInt64 = 0
+    private var packetsSent: UInt64 = 0
+    private var bytesSent: UInt64 = 0
+    private var lastFrameID: UInt32 = 0
 
     public init(keys: SessionKeys, epoch: UInt32, k: Int = Proto.defaultFECGroupSize,
                 mP: Int = Proto.defaultFECParityP, mIDR: Int = Proto.defaultFECParityIDR) {
@@ -133,21 +154,32 @@ public final class SenderCore {
     /// Packetizes and encrypts one frame. Returns the wire packets (1392B each)
     /// in send order; all are stored in the retransmission ring verbatim.
     public func prepareFrame(annexB: Data, isIDR: Bool, ptsUs: UInt64) throws -> (frameID: UInt32, packets: [Data]) {
+        prepareLock.lock()
+        defer { prepareLock.unlock() }
+        lock.lock()
         let frameID = nextFrameID
+        let seqStart = nextSeq
+        lock.unlock()
+
         let pkts = try FramePacketizer.buildFramePackets(frameID: frameID, ptsUs: ptsUs, isIDR: isIDR,
                                                     annexB: [UInt8](annexB), epoch: epoch,
-                                                    k: k, mP: mP, mIDR: mIDR, seqStart: nextSeq)
+                                                    k: k, mP: mP, mIDR: mIDR, seqStart: seqStart)
         var wire = [Data]()
         wire.reserveCapacity(pkts.count)
         for p in pkts {
-            let sealed = try sealPacket(key: keys.kS2R, salt: keys.saltS2R, header: p.header, block: p.block)
-            wire.append(sealed)
-            retxRing[p.header.packetSeq] = sealed
+            wire.append(try sealPacket(key: keys.kS2R, salt: keys.saltS2R, header: p.header, block: p.block))
+        }
+
+        lock.lock()
+        defer { lock.unlock() }
+        for (i, p) in pkts.enumerated() {
+            retxRing[p.header.packetSeq] = wire[i]
             retxOrder.append(p.header.packetSeq)
         }
-        nextSeq += UInt64(pkts.count)
-        nextFrameID &+= 1
-        if nextFrameID == 0 { nextFrameID = 1 }
+        nextSeq = seqStart + UInt64(pkts.count)
+        var nextID = frameID &+ 1
+        if nextID == 0 { nextID = 1 }
+        nextFrameID = nextID
         lastFrameID = frameID
         framesSent += 1
         packetsSent += UInt64(wire.count)
@@ -156,6 +188,7 @@ public final class SenderCore {
         return (frameID, wire)
     }
 
+    /// Caller must hold `lock`.
     private func trimRetxRing() {
         while retxOrder.count - retxHead > Proto.retxRingSize {
             let old = retxOrder[retxHead]
@@ -175,6 +208,8 @@ public final class SenderCore {
         guard packet.count == Proto.packetSize,
               let (hdr, block) = try? openPacket(key: keys.kR2S, salt: keys.saltR2S, packet: packet),
               let payload = blockData(block) else { return res }
+        lock.lock()
+        defer { lock.unlock() }
         switch hdr.pktType {
         case Proto.pktNACK:
             nackReceived += 1
@@ -193,7 +228,7 @@ public final class SenderCore {
             idrReqReceived += 1
             let reqID = decodeU64(payload) ?? UInt64(hdr.frameID)
             res.idrRequestID = reqID
-            if requestIDR(requestID: reqID, nowNs: nowNs) {
+            if requestIDRLocked(requestID: reqID, nowNs: nowNs) {
                 res.forceIDR = true
             }
         default:
@@ -205,6 +240,13 @@ public final class SenderCore {
     /// Handles an IDR request from either UDP or the redundant TCP path.
     /// De-duplicates by requestID and enforces a 500 ms minimum interval.
     public func requestIDR(requestID: UInt64, nowNs: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return requestIDRLocked(requestID: requestID, nowNs: nowNs)
+    }
+
+    /// Caller must hold `lock`.
+    private func requestIDRLocked(requestID: UInt64, nowNs: UInt64) -> Bool {
         if requestID != 0 {
             if seenIDRRequestIDs.contains(requestID) { return false }
             seenIDRRequestIDs.insert(requestID)
@@ -214,6 +256,22 @@ public final class SenderCore {
         lastForceIDRNs = nowNs
         idrForced += 1
         return true
+    }
+
+    /// Thread-safe counter snapshot for telemetry.
+    public func stats() -> SenderCoreStats {
+        lock.lock()
+        defer { lock.unlock() }
+        var s = SenderCoreStats()
+        s.retxCount = retxCount
+        s.nackReceived = nackReceived
+        s.idrReqReceived = idrReqReceived
+        s.idrForced = idrForced
+        s.framesSent = framesSent
+        s.packetsSent = packetsSent
+        s.bytesSent = bytesSent
+        s.lastFrameID = lastFrameID
+        return s
     }
 
     /// Token-bucket + 4 ms burst cap pacing interval between packets of one
