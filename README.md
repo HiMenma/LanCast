@@ -92,7 +92,7 @@ Evidence: `docs/verification/mac_loopback_clean.json`, `docs/verification/mac_lo
                         ┌──────────────▼───────────────────────────────────────┐
                         │ Windows receiver receiver.exe (pure Go stdlib, zero │
                         │ third-party deps)                                    │
-                        │ UDP reassembly + RS-FEC recovery + NACK + 6ms frame  │
+                        │ UDP reassembly + RS-FEC recovery + NACK + 12ms frame │
                         │ deadline + NEED_IDR                                  │
                         │ ┌─ MF H.264 MFT (DXVA GPU) ── default, ~58-60fps, ~2.7ms
                         │ └─ FFmpeg d3d11va pipeline ── fallback (high latency, not default)

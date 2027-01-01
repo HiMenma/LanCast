@@ -72,8 +72,8 @@ public struct ReceiverConfig {
     public var salt: Data
     public var epoch: UInt32 = 0
     public var frameDeadlineNs: UInt64 = UInt64(Proto.defaultFrameDeadlineMs * 1_000_000)
-    public var idrFrameDeadlineNs: UInt64 = 20_000_000
-    public var idrThrottleNs: UInt64 = 200_000_000
+    public var idrFrameDeadlineNs: UInt64 = UInt64(Proto.defaultIDRFrameDeadlineMs * 1_000_000)
+    public var idrThrottleNs: UInt64 = UInt64(Proto.defaultIDRThrottleMs * 1_000_000)
     public var onFrame: ((ReceivedFrame) -> Void)?
     public var onNack: (([UInt64]) -> Void)?
     public var onIDRReq: ((UInt64) -> Void)?
@@ -131,6 +131,7 @@ public final class ReceiverCore {
     private var pendingCopies = 0
     private var nextCopyAtNs: UInt64 = 0
     private var highest: UInt64 = 0
+    private var highestFrameID: UInt32 = 0
     private var missing: [UInt64: MissingEntry] = [:]
 
     public init(cfg: ReceiverConfig) {
@@ -185,6 +186,7 @@ public final class ReceiverCore {
         if frames.count >= Proto.maxFramesInFlight {
             if let oldest = frames.keys.min() {
                 frames.removeValue(forKey: oldest)
+                dropMissingForFrame(oldest)
                 markDead(oldest)
                 stats.framesDropped += 1
                 cfg.onFrameDropped?(oldest)
@@ -260,6 +262,7 @@ public final class ReceiverCore {
             let n = Int(be16(blk, 0))
             if n > Proto.shardPayload {
                 frames.removeValue(forKey: fs.id)
+                dropMissingForFrame(fs.id)
                 markDead(fs.id)
                 stats.framesDropped += 1
                 cfg.onFrameDropped?(fs.id)
@@ -270,7 +273,7 @@ public final class ReceiverCore {
         }
         frames.removeValue(forKey: fs.id)
         markDead(fs.id)
-        missing = missing.filter { $0.value.frameID != fs.id }
+        dropMissingForFrame(fs.id)
         stats.framesReceived += 1
         stats.lastCompletedFrame = fs.id
 
@@ -279,6 +282,7 @@ public final class ReceiverCore {
         let older = frames.keys.filter { $0 < fs.id }
         for id in older {
             frames.removeValue(forKey: id)
+            dropMissingForFrame(id)
             markDead(id)
             stats.framesDropped += 1
             cfg.onFrameDropped?(id)
@@ -286,8 +290,12 @@ public final class ReceiverCore {
         }
         if fs.isIDR { lastIDRFrameID = fs.id }
         if waitingIDR && !fs.isIDR {
+            dropMissingForFrame(fs.id)
             stats.framesDropped += 1
             cfg.onFrameDropped?(fs.id)
+            // Keep re-requesting the IDR at the throttle interval while
+            // non-IDR frames are discarded (mirrors internal/stream/receiver.go).
+            enterNeedIDR(nowNs)
             return
         }
         cfg.onFrame?(ReceivedFrame(frameID: fs.id, ptsUs: fs.pts, isIDR: fs.isIDR, data: frameData, completeAtNs: nowNs))
@@ -336,6 +344,7 @@ public final class ReceiverCore {
         for id in expired {
             guard frames[id] != nil else { continue }
             guard frames.removeValue(forKey: id) != nil else { continue }
+            dropMissingForFrame(id)
             markDead(id)
             stats.framesDropped += 1
             cfg.onFrameDropped?(id)
@@ -358,21 +367,33 @@ public final class ReceiverCore {
         if seq == 0 { return }
         if highest == 0 {
             highest = seq
+            highestFrameID = frameID
             return
         }
         if seq > highest {
             let gap = seq - highest
             if gap > 1 && gap <= 512 {
+                // Missing packets belong to the frame that owned the last seen
+                // seq: a lost frame tail is only noticed when the next frame's
+                // first packet arrives.
+                let owner = highestFrameID == 0 ? frameID : highestFrameID
                 var s = highest + 1
                 while s < seq {
-                    missing[s] = MissingEntry(firstMissingNs: nowNs, frameID: frameID)
+                    missing[s] = MissingEntry(firstMissingNs: nowNs, frameID: owner)
                     s += 1
                 }
             }
             highest = seq
+            highestFrameID = frameID
             return
         }
         missing.removeValue(forKey: seq)
+    }
+
+    /// Forgets pending NACK candidates of a completed or dropped frame so
+    /// retransmissions are never requested for dead frames.
+    private func dropMissingForFrame(_ id: UInt32) {
+        missing = missing.filter { $0.value.frameID != id }
     }
 
     private func buildNack(nowNs: UInt64) -> [UInt64] {
@@ -385,6 +406,10 @@ public final class ReceiverCore {
         var seqs = [UInt64]()
         var expiredKeys = [UInt64]()
         for (s, e) in missing {
+            if dead[e.frameID] != nil {
+                expiredKeys.append(s)
+                continue
+            }
             if nowNs &- e.firstMissingNs > giveUpNs {
                 expiredKeys.append(s)
                 continue

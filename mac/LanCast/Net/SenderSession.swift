@@ -395,17 +395,14 @@ final class SenderSession {
         do {
             let (_, packets) = try core.prepareFrame(annexB: annexB, isIDR: isIDR, ptsUs: ptsUs)
             let n = packets.count
-            // Micro-burst pacing mirroring internal/stream/pacer.go: rate is
-            // max(bitrate*1.3, 5 Mbps) and one frame's packets are spread over
-            // at most 4 ms. mach_wait_until sleeps instead of busy-waiting on the
-            // send queue; small bursts below 200 µs of schedule are sent back to
-            // back so timer granularity never stalls the frame.
-            let rateBps = max(Double(config.bitrate) * 1.3, 5_000_000)
-            var intervalSec = Double(Proto.packetSize) / (rateBps / 8.0)
-            if n > 1 {
-                let maxInterval = 0.004 / Double(n - 1)
-                if intervalSec > maxInterval { intervalSec = maxInterval }
-            }
+            // Per-frame burst pacing mirroring internal/stream/pacer.go: send at
+            // max(bitrate*1.3, 5 Mbps), capped to a 6 ms (P) / 12 ms (IDR) spread
+            // so a large IDR is not blasted into the Wi-Fi queue at gigabit rate.
+            // mach_wait_until sleeps instead of busy-waiting on the send queue;
+            // small schedule gaps below 200 µs are sent back to back so timer
+            // granularity never stalls the frame.
+            let intervalSec = Double(core.pacingIntervalNs(packetCount: n, isIDR: isIDR,
+                                                          bitrateBps: Double(config.bitrate))) / 1_000_000_000.0
             let ticksPerNs = Double(machTimebaseDenom) / Double(machTimebaseNumer)
             let startMach = mach_absolute_time()
             let waitThreshold = UInt64(200_000.0 * ticksPerNs)

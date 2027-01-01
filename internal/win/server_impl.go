@@ -31,6 +31,13 @@ type decodeJob struct {
 	sess       *Session
 }
 
+// mediaPacket is one received UDP datagram plus its socket-read timestamp, so
+// frame deadlines measure network arrival spread rather than mediaLoop lag.
+type mediaPacket struct {
+	pkt []byte
+	at  time.Time
+}
+
 type decodeResult struct {
 	frameID uint32
 	ok      bool
@@ -60,7 +67,7 @@ type Session struct {
 	keys        *crypto.SessionKeys
 	rcv         *stream.Receiver
 
-	pktCh         chan []byte
+	pktCh         chan mediaPacket
 	decodeResults chan decodeResult
 	idrReqCh      chan uint64
 	done          chan struct{}
@@ -235,16 +242,16 @@ func (s *Session) mediaLoop() {
 	drain:
 		for batch < 256 {
 			select {
-			case pkt := <-s.pktCh:
-				s.rcv.HandlePacket(pkt, time.Now())
+			case mp := <-s.pktCh:
+				s.rcv.HandlePacket(mp.pkt, mp.at)
 				batch++
 			default:
 				break drain
 			}
 		}
 		select {
-		case pkt := <-s.pktCh:
-			s.rcv.HandlePacket(pkt, time.Now())
+		case mp := <-s.pktCh:
+			s.rcv.HandlePacket(mp.pkt, mp.at)
 		case dr := <-s.decodeResults:
 			s.rcv.OnDecodeResult(dr.frameID, dr.ok, time.Now())
 		case <-ticker.C:
@@ -1270,7 +1277,7 @@ func (a *App) startSession(conn net.Conn, hello *protocol.Hello, keys *crypto.Se
 	s := &Session{
 		app: a, conn: conn, codec: codec, width: hello.SrcW, height: hello.SrcH,
 		epoch: epoch, keys: keys,
-		pktCh:         make(chan []byte, 4096),
+		pktCh:         make(chan mediaPacket, 4096),
 		decodeResults: make(chan decodeResult, 128),
 		idrReqCh:      make(chan uint64, 8),
 		done:          make(chan struct{}),
@@ -1282,8 +1289,8 @@ func (a *App) startSession(conn net.Conn, hello *protocol.Hello, keys *crypto.Se
 		Salt:             keys.SaltS2R,
 		Epoch:            epoch,
 		FrameDeadline:    protocol.DefaultFrameDeadlineMs * time.Millisecond,
-		IDRFrameDeadline: 30 * time.Millisecond,
-		IDRThrottle:      200 * time.Millisecond,
+		IDRFrameDeadline: protocol.DefaultIDRFrameDeadlineMs * time.Millisecond,
+		IDRThrottle:      protocol.DefaultIDRThrottleMs * time.Millisecond,
 		OnFrame: func(f *stream.Frame) {
 			off := s.clockOffsetUs.Load()
 			if off != 0 {
@@ -1574,10 +1581,11 @@ func (a *App) udpReaderLoop() {
 		}
 		pkt := make([]byte, protocol.PacketSize)
 		copy(pkt, buf)
+		at := time.Now() // stamp at socket read, not when mediaLoop drains it
 		s.setPeerUDP(addr)
 		s.rxPkts.Add(1)
 		s.rxBytes.Add(uint64(n))
-		s.pktCh <- pkt
+		s.pktCh <- mediaPacket{pkt: pkt, at: at}
 	}
 }
 

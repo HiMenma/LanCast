@@ -41,10 +41,9 @@ type ReceiverConfig struct {
 	Key              [16]byte
 	Salt             [4]byte
 	Epoch            uint32
-	FrameDeadline    time.Duration // default 6ms, clamped to 8ms
-	IDRThrottle      time.Duration // default 500ms
-	IDRFrameDeadline time.Duration // default 20ms (large IDR bursts)
-	IDFrameDeadline  time.Duration // default 20ms for IDR bursts
+	FrameDeadline    time.Duration // default 12ms (must exceed sender burst spread + jitter)
+	IDRThrottle      time.Duration // default 200ms
+	IDRFrameDeadline time.Duration // default 30ms (large IDR bursts)
 	OnFrame          func(*Frame)
 	OnNack           func(seqs []uint64)
 	OnIDRReq         func(requestID uint64)
@@ -92,8 +91,9 @@ type Receiver struct {
 	pendingCopies      int
 	nextCopyAt         time.Time
 
-	highest uint64
-	missing map[uint64]*missingEntry
+	highest        uint64
+	highestFrameID uint32 // frame that owns packetSeq == highest
+	missing        map[uint64]*missingEntry
 }
 
 // NewReceiver creates a Receiver.
@@ -105,10 +105,10 @@ func NewReceiver(cfg ReceiverConfig) *Receiver {
 		cfg.FrameDeadline = protocol.MaxFrameDeadlineMs * time.Millisecond
 	}
 	if cfg.IDRThrottle <= 0 {
-		cfg.IDRThrottle = 500 * time.Millisecond
+		cfg.IDRThrottle = protocol.DefaultIDRThrottleMs * time.Millisecond
 	}
 	if cfg.IDRFrameDeadline <= 0 {
-		cfg.IDRFrameDeadline = 20 * time.Millisecond
+		cfg.IDRFrameDeadline = protocol.DefaultIDRFrameDeadlineMs * time.Millisecond
 	}
 	return &Receiver{
 		cfg:     cfg,
@@ -193,6 +193,7 @@ func (r *Receiver) getFrame(hdr protocol.Header, now time.Time) *frameState {
 		}
 		if !first {
 			delete(r.frames, oldest)
+			r.dropMissingForFrame(oldest)
 			r.markDead(oldest)
 			r.stats.FramesDropped++
 			if r.cfg.OnFrameDropped != nil {
@@ -335,6 +336,7 @@ func (r *Receiver) checkComplete(fs *frameState, now time.Time) {
 		n := int(binary.BigEndian.Uint16(blk[0:2]))
 		if n > protocol.ShardPayload {
 			delete(r.frames, fs.id)
+			r.dropMissingForFrame(fs.id)
 			r.markDead(fs.id)
 			r.stats.FramesDropped++
 			if r.cfg.OnFrameDropped != nil {
@@ -349,11 +351,7 @@ func (r *Receiver) checkComplete(fs *frameState, now time.Time) {
 	r.markDead(fs.id)
 	// Packets of this frame that were lost before FEC recovery are no longer
 	// worth requesting.
-	for s, e := range r.missing {
-		if e.frameID == fs.id {
-			delete(r.missing, s)
-		}
-	}
+	r.dropMissingForFrame(fs.id)
 	r.stats.FramesReceived++
 	r.stats.LastCompletedFrame = fs.id
 
@@ -362,6 +360,7 @@ func (r *Receiver) checkComplete(fs *frameState, now time.Time) {
 	for id := range r.frames {
 		if id < fs.id {
 			delete(r.frames, id)
+			r.dropMissingForFrame(id)
 			r.markDead(id)
 			r.stats.FramesDropped++
 			if r.cfg.OnFrameDropped != nil {
@@ -374,6 +373,7 @@ func (r *Receiver) checkComplete(fs *frameState, now time.Time) {
 		r.lastIDRFrameID = fs.id
 	}
 	if r.waitingIDR && !fs.isIDR {
+		r.dropMissingForFrame(fs.id)
 		r.stats.FramesDropped++
 		if r.cfg.OnFrameDropped != nil {
 			r.cfg.OnFrameDropped(fs.id)
@@ -459,6 +459,7 @@ func (r *Receiver) Tick(now time.Time) {
 			continue
 		}
 		delete(r.frames, id)
+		r.dropMissingForFrame(id)
 		r.markDead(id)
 		r.stats.FramesDropped++
 		if r.cfg.OnFrameDropped != nil {
@@ -488,19 +489,39 @@ func (r *Receiver) trackSeq(seq uint64, frameID uint32, now time.Time) {
 	}
 	if r.highest == 0 {
 		r.highest = seq
+		r.highestFrameID = frameID
 		return
 	}
 	if seq > r.highest {
 		gap := seq - r.highest
 		if gap > 1 && gap <= 512 {
+			// Missing packets belong to the frame that owned the last seen seq:
+			// a lost frame tail is only noticed when the next frame's first
+			// packet arrives, and attributing it to the new frame would keep
+			// NACKing packets of a frame that is already dead.
+			owner := r.highestFrameID
+			if owner == 0 {
+				owner = frameID
+			}
 			for s := r.highest + 1; s < seq; s++ {
-				r.missing[s] = &missingEntry{firstMissing: now, frameID: frameID}
+				r.missing[s] = &missingEntry{firstMissing: now, frameID: owner}
 			}
 		}
 		r.highest = seq
+		r.highestFrameID = frameID
 		return
 	}
 	delete(r.missing, seq)
+}
+
+// dropMissingForFrame forgets pending NACK candidates of a completed or
+// dropped frame so retransmissions are never requested for dead frames.
+func (r *Receiver) dropMissingForFrame(id uint32) {
+	for s, e := range r.missing {
+		if e.frameID == id {
+			delete(r.missing, s)
+		}
+	}
 }
 
 func (r *Receiver) buildNack(now time.Time) []uint64 {
@@ -514,6 +535,10 @@ func (r *Receiver) buildNack(now time.Time) []uint64 {
 	)
 	var seqs []uint64
 	for s, e := range r.missing {
+		if _, dead := r.dead[e.frameID]; dead {
+			delete(r.missing, s)
+			continue
+		}
 		if now.Sub(e.firstMissing) > giveUpAfter {
 			delete(r.missing, s)
 			continue

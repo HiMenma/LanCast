@@ -27,8 +27,25 @@ const (
 	DefaultFECParityP   = 2  // M for P frames
 	DefaultFECParityIDR = 3  // M for IDR frames
 
-	DefaultFrameDeadlineMs = 6
-	MaxFrameDeadlineMs     = 8
+	// Receiver frame-reassembly deadlines, measured from a frame's first packet
+	// arrival to its last data shard. The sender spreads a frame's burst over at
+	// most DefaultPacingSpreadPMs (P) / DefaultPacingSpreadIDRMs (IDR), so the
+	// deadline must leave enough headroom above that spread for Wi-Fi jitter and
+	// one NACK round trip; otherwise every jitter spike becomes a dropped frame
+	// and a NEED_IDR cascade.
+	DefaultFrameDeadlineMs    = 12
+	MaxFrameDeadlineMs        = 20
+	DefaultIDRFrameDeadlineMs = 30
+	DefaultIDRThrottleMs      = 200
+
+	// Sender per-frame burst spread caps (see stream/pacer.go and
+	// SenderCore.pacingIntervalNs). A frame is sent at the token-bucket rate
+	// max(bitrate*1.3, 5 Mbps) unless that would spread it past the cap; the
+	// caps stay below the 16.7 ms frame interval so pacing never builds a
+	// sender-side frame backlog.
+	DefaultPacingSpreadPMs   = 6
+	DefaultPacingSpreadIDRMs = 12
+
 	RetxRingSize           = 4096
 	ReplayWindowSize       = 4096
 	MaxFramesInFlight      = 16

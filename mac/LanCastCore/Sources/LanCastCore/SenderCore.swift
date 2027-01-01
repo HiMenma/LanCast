@@ -109,7 +109,7 @@ public struct SenderCoreStats {
 
 /// Sender-side session core: frame numbering, packet sequence numbering,
 /// encryption, the 4096-entry retransmission ring, NACK lookup, IDR request
-/// de-duplication / 500 ms debounce and pacing math.
+/// de-duplication / 150 ms debounce and pacing math.
 ///
 /// Threading: `prepareFrame` runs on the send queue while `handleFeedback` and
 /// `requestIDR` run on the UDP feedback queue (and the TCP control path). Every
@@ -238,7 +238,9 @@ public final class SenderCore {
     }
 
     /// Handles an IDR request from either UDP or the redundant TCP path.
-    /// De-duplicates by requestID and enforces a 500 ms minimum interval.
+    /// De-duplicates by requestID and enforces a minimum interval that stays
+    /// strictly below the receiver's IDR throttle, so a legitimate retry after
+    /// a lost IDR is never swallowed by the debounce.
     public func requestIDR(requestID: UInt64, nowNs: UInt64) -> Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -252,7 +254,7 @@ public final class SenderCore {
             seenIDRRequestIDs.insert(requestID)
             if seenIDRRequestIDs.count > 512 { seenIDRRequestIDs.removeAll() }
         }
-        if lastForceIDRNs != 0 && nowNs &- lastForceIDRNs < 200_000_000 { return false }
+        if lastForceIDRNs != 0 && nowNs &- lastForceIDRNs < 150_000_000 { return false }
         lastForceIDRNs = nowNs
         idrForced += 1
         return true
@@ -274,25 +276,24 @@ public final class SenderCore {
         return s
     }
 
-    /// Token-bucket + 4 ms burst cap pacing interval between packets of one
-    /// frame, in nanoseconds (mirrors internal/stream/pacer.go).
-    public func pacingIntervalNs(packetCount: Int, bitrateBps: Double, smoothedBps: Double) -> UInt64 {
+    /// Packet spacing in nanoseconds between consecutive packets of one frame,
+    /// mirroring internal/stream/pacer.go. The frame is sent at the token-bucket
+    /// rate max(bitrateBps*1.3, smoothedBps*1.25, 5 Mbps), but compressed to
+    /// finish within a per-frame spread cap (Proto.pacingSpreadPMs for P frames,
+    /// Proto.pacingSpreadIDRMs for IDR frames) so a large IDR frame is never
+    /// blasted into the Wi-Fi queue at gigabit rate. Both caps stay below the
+    /// 16.7 ms frame interval so pacing never builds a sender-side backlog.
+    public func pacingIntervalNs(packetCount: Int, isIDR: Bool, bitrateBps: Double, smoothedBps: Double = 0) -> UInt64 {
         if packetCount <= 1 { return 0 }
         var rate = bitrateBps * 1.3
         let s = smoothedBps * 1.25
         if s > rate { rate = s }
         if rate < 5_000_000 { rate = 5_000_000 }
         let bytesPerSec = rate / 8.0
-        let interval = Double(Proto.packetSize) / bytesPerSec // seconds
-        let maxInterval = 0.004 / Double(packetCount - 1)
-        var chosen = min(interval, maxInterval)
-        if packetCount * 2 <= 100 {
-            let floor = 0.004 / Double(packetCount - 1)
-            if floor > chosen { chosen = floor }
-        }
-        // Cap pacing to at most 3.5 ms per frame so a burst never spills into
-        // the next frame's 16.6 ms budget on a cooperative sleep timer.
-        chosen = min(chosen, 0.0035 / Double(packetCount - 1) * Double(packetCount) / Double(packetCount))
+        let natural = Double(Proto.packetSize) / bytesPerSec // seconds per packet at rate
+        let spreadCapSec = (isIDR ? Proto.pacingSpreadIDRMs : Proto.pacingSpreadPMs) / 1000.0
+        let cap = spreadCapSec / Double(packetCount - 1)
+        let chosen = min(natural, cap)
         return UInt64(max(0, chosen * 1_000_000_000.0))
     }
 }

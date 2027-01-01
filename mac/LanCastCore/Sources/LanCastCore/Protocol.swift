@@ -19,8 +19,18 @@ public enum Proto {
     public static let defaultFECParityP = 2
     public static let defaultFECParityIDR = 3
 
-    public static let defaultFrameDeadlineMs = 6.0
-    public static let maxFrameDeadlineMs = 8.0
+    // Receiver frame-reassembly deadlines, measured from a frame's first packet
+    // arrival to its last data shard. The sender spreads a frame's burst over at
+    // most defaultPacingSpreadPMs (P) / defaultPacingSpreadIDRMs (IDR), so the
+    // deadline leaves headroom above that spread for Wi-Fi jitter and one NACK
+    // round trip. Mirrors internal/protocol/header.go.
+    public static let defaultFrameDeadlineMs = 12.0
+    public static let maxFrameDeadlineMs = 20.0
+    public static let defaultIDRFrameDeadlineMs = 30.0
+    public static let defaultIDRThrottleMs = 200.0
+    // Sender per-frame burst spread caps (SenderCore.pacingIntervalNs).
+    public static let pacingSpreadPMs = 6.0
+    public static let pacingSpreadIDRMs = 12.0
     public static let retxRingSize = 4096
     public static let replayWindowSize = 4096
     public static let maxFramesInFlight = 16

@@ -88,7 +88,7 @@
    PING/PONG/SNAPSHOT/CLOCK_SYNC)       │
                         ┌──────────────▼───────────────────────────────────────┐
                         │ Windows 接收端 receiver.exe (纯 Go 标准库, 零三方依赖) │
-                        │ UDP 重组 + RS-FEC 恢复 + NACK + 6ms 帧截止 + NEED_IDR  │
+                        │ UDP 重组 + RS-FEC 恢复 + NACK + 12ms 帧截止 + NEED_IDR │
                         │ ┌─ MF H.264 MFT (DXVA GPU) ── 默认, ~58-60fps, ~2.7ms  │
                         │ └─ FFmpeg d3d11va 管道 ─── 兼容兜底 (高延迟, 非默认)  │
                         │ D3D11 全屏 PMv2: Mitchell 缩放 + BT.709 + 纯黑黑边     │

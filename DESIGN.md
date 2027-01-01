@@ -144,7 +144,7 @@ offset  size  field              说明
    - 将帧字节按每片 **1332B 有效载荷**切片，得到 `S = ceil(len(frame)/1332)` 片（`S >= 1`；`S` 超 65535 报错保护），`totalDataShards = S`。
    - 按固定 `K = fecK`（默认 **12**）分组：组 `g` 的数据片为 `pos ∈ [g*K, min((g+1)*K, S))`，数量 `k_g`；每组生成 `m_g` 个校验片（P 帧组默认 `m_g=2`，IDR 帧组默认 `m_g=3`，参数可调但组内所有包的 `fecM` 字段写该组真实 `m_g`）。组内分片 RS 块长度统一 **1336B**（前 2B `validLen` + 数据 + 0 补齐）。
    - **交织发送**：把一个帧所有组的数据分片与校验分片**交错顺序发出**（例如按组内 shard 序号轮转发：各组第 0 片、各组第 1 片…，或组内 `[d0..d_{k-1}, p0..p_{m-1}]` 混合打散相邻发送），使 Wi-Fi 短促突发丢包分散到不同 FEC 组而非集中打爆某一组。每个发出的包赋严格递增 `packetSeq`（uint64 从 1 递增），先 AES-GCM 加密成完整 1392B 字节，把这份密文包存入**重传环形缓存**（容量 **4096 个槽位**，覆盖最近数百 ms 发送量）。
-   - **Pacing（防突发打爆 Wi-Fi 队列）**：单帧 burst 限制在 **2~4ms 内均匀发出**（令牌桶：速率 `max(当前档位码率 × 1.3, 实时平滑码率 × 1.25)`，桶容量限制 ~64KB，允许单帧起步小 burst 但用亚毫秒 sleep / `nanosleep` 把大 IDR 的 ~1000 个包摊到 ≤4ms 内发完，不要一次性 50µs 内打完上千包）。发送 socket `SO_SNDBUF` 设 4MiB 非阻塞，遇到 `EAGAIN/ENOBUFS` 极短暂让出重试，不阻塞采集回调线程（采集回调只投递最新帧槽位，编码与发送在专用高优先级串行队列）。
+   - **Pacing（防突发打爆 Wi-Fi 队列）**：单帧 burst 按速率 `max(当前档位码率 × 1.3, 实时平滑码率 × 1.25, 5Mbps)` 均匀发出，但最多摊在 **P 帧 6ms / IDR 帧 12ms** 内（`DefaultPacingSpreadPMs=6`、`DefaultPacingSpreadIDRMs=12`，均小于 16.7ms 帧间隔，pacing 不会造成发送端帧积压；超长帧只压缩到 spread cap，不再压缩进 4ms——那会让大 IDR 以 Gbps 级速率打爆 Wi-Fi 队列）。用亚毫秒 sleep（Swift `mach_wait_until`，Go `Pacer.Delays`）发包，不要一次性打完上千包。发送 socket `SO_SNDBUF` 设 4MiB 非阻塞，遇到 `EAGAIN/ENOBUFS` 极短暂让出重试，不阻塞采集回调线程（采集回调只投递最新帧槽位，编码与发送在专用高优先级串行队列）。
 
 2. **Reed-Solomon GF(2^8) 精确定义（保证 Swift 与 Go 100% 字节兼容）**：
    - 域：GF(256)，本原多项式 **`0x11d`**（`x^8 + x^4 + x^3 + x^2 + 1`），生成元 **`2`**。预计算 `exp[0..511]` 与 `log[0..255]` 表（`exp[0]=1`，`exp[i] = gf_mul(exp[i-1], 2)`）。`gf_div(a,b)`：`b==0` panic/error，`a==0` 返回 0，否则 `exp[log[a] + 255 - log[b]]`（或 `log[a] - log[b]` 查 `exp` 双表防负数）。`gf_pow(x, n)`：`x==0` 且 `n==0` 时返回 **1**（`0^0 = 1` 约定，用于 Vandermonde 第 0 列！）。
@@ -160,10 +160,10 @@ offset  size  field              说明
    - 按 `(frameID, pos)` 存入该帧的组装结构（容量上限只保留最近 **16 个 `frameID`** 的缓冲，旧帧直接丢弃回收 `[]byte` 防内存膨胀）。对组 `g`：若本组 `k_g` 个数据片已齐，标记该组完成；若组内已收分片总数（数据+校验）`>= k_g` 且还有缺的数据片，**立即在组内触发 RS 恢复**算出缺失数据片填入对应 `pos`（统计 `fecRecovered`）。
    - **帧完整即立即上交**：当某 `frameID` 的所有 `pos ∈ [0, totalDataShards-1]` 都有数据后，按 `pos` 升序拼接（每片取前 2B `validLen` 再截 `2 : 2+validLen`）得到完整 Annex B 帧 → **立即推入解码队列（深度 1~2，latest-frame-wins）**，不等任何固定毫秒定时器！
    - **缺包反馈（NACK）与截止窗**：维护期望连续 `packetSeq` 轨道，发现中间有空洞且对应帧还在有效期内 → 立即发 `pktType=3` NACK 包（payload 内放缺失 `packetSeq` u64 BE 列表，合批最多 32 个，每 1~2ms 或空洞出现时发送；同一 `packetSeq` 在 10ms 内最多 NACK 2 次）。发送端收到 NACK 查 4096 环形缓存，命中则**原封不动重发缓存的 1392B 密文**（不重加密！统计 `retxCount`），未命中忽略。
-   - 某不完整帧从**首包到达时刻**起等待超过 **`frameDeadlineMs`（默认 6ms，硬上限 8ms）** 仍未齐，或已有更新帧（`frameID >= 当前帧+2`）完成并上交 → 该帧判失败丢弃（**绝不把缺片帧送解码器**！）。
+   - 某不完整帧从**首包到达时刻**起等待超过 **`frameDeadlineMs`（默认 12ms，硬上限 20ms；IDR 帧用 `DefaultIDRFrameDeadlineMs=30ms`）** 仍未齐，或已有更新帧（`frameID >= 当前帧+2`）完成并上交 → 该帧判失败丢弃（**绝不把缺片帧送解码器**！）。deadline 必须 ≥ 发送端 P 帧 spread cap（6ms）+ Wi-Fi 抖动与一次 NACK 往返余量；6ms/4ms 的旧组合在零丢包但抖动 2~3ms 的链路上就会持续超时，触发 NEED_IDR 连锁。帧被判死/丢弃时同步清理该帧的待 NACK 表项（缺失 seq 归属于它之前已收到的最后一个 seq 所在帧），不再为死帧请求重传。
    - **参考链保护与 `IDR_REQ`**：因为 HEVC/H.264 有 P 帧参考依赖，丢了一帧后后续 P 帧可能参考缺失帧：
-     - 只要发生「不完整帧超时丢弃」或「解码器报错/`NumberOfFramesBeingDecoded` 异常积压」或「渲染输出帧序跳变检测到参考断链」，接收端进入 `NEED_IDR` 状态：**后续所有非 IDR 帧直接丢弃不解码**（防止参考链污染花屏！），同时通过 UDP 反馈（`pktType=4`，携带 `requestID`）发 `IDR_REQ`（连发 2 份间隔 2ms 防丢；距上次发送不足 **500ms** 则跳过本次发送，严格节流）。
-     - 发送端收到 `IDR_REQ`：按 `requestID` 去重（同一 ID 忽略），并做 **500ms 最小间隔防抖** → 设置原子标志，下一次 `VTCompressionSessionEncodeFrame` 的 `frameProperties` 传 `[kVTEncodeFrameOptionKey_ForceKeyFrame: true]`。同时也在 TCP 控制通道收到 `IDR_REQ` JSON 消息（冗余通道二选一，都做上防 UDP 控制包丢）。强制 IDR 当帧 `isIDR=true`，内联 VPS/SPS/PPS。
+     - 只要发生「不完整帧超时丢弃」或「解码器报错/`NumberOfFramesBeingDecoded` 异常积压」或「渲染输出帧序跳变检测到参考断链」，接收端进入 `NEED_IDR` 状态：**后续所有非 IDR 帧直接丢弃不解码**（防止参考链污染花屏！），同时通过 UDP 反馈（`pktType=4`，携带 `requestID`）发 `IDR_REQ`（连发 2 份间隔 2ms 防丢；距上次发送不足 **200ms**（`DefaultIDRThrottleMs`）则跳过本次发送，严格节流；等待期间每个被丢弃的非 IDR 帧都会重新检查节流，超时后发新 `requestID` 重试，避免一次 IDR 丢失后干等下一个 GOP）。
+     - 发送端收到 `IDR_REQ`：按 `requestID` 去重（同一 ID 忽略），并做 **150ms 最小间隔防抖**（严格小于接收端 200ms 节流，否则接收端在节流边界发的合法重试会被防抖吞掉）→ 设置原子标志，下一次 `VTCompressionSessionEncodeFrame` 的 `frameProperties` 传 `[kVTEncodeFrameOptionKey_ForceKeyFrame: true]`。同时也在 TCP 控制通道收到 `IDR_REQ` JSON 消息（冗余通道二选一，都做上防 UDP 控制包丢）。强制 IDR 当帧 `isIDR=true`，内联 VPS/SPS/PPS。
      - 接收端收到完整 IDR 帧并**确认硬解成功输出首帧**后退出 `NEED_IDR` 恢复正常解码。
 
 ### TCP 控制通道（端口 47800）

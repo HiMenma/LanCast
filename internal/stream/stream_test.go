@@ -396,19 +396,20 @@ func TestReceiverFrameDeadlineAndNeedIDR(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		rcv.HandlePacket(wires1[i], now)
 	}
-	// Not yet expired at 5ms.
-	rcv.Tick(now.Add(5 * time.Millisecond))
+	// Not yet expired just before the default deadline.
+	dl := time.Duration(protocol.DefaultFrameDeadlineMs) * time.Millisecond
+	rcv.Tick(now.Add(dl - time.Millisecond))
 	if rcv.WaitingForIDR() {
 		t.Fatal("expired too early")
 	}
-	// At 7ms > 6ms deadline: dropped and IDR requested.
-	lastNow = now.Add(7 * time.Millisecond)
+	// Past the default deadline: dropped and IDR requested.
+	lastNow = now.Add(dl + time.Millisecond)
 	rcv.Tick(lastNow)
 	if !rcv.WaitingForIDR() || len(idrReqs) != 1 {
 		t.Fatalf("deadline did not trigger NEED_IDR: waiting=%v reqs=%d", rcv.WaitingForIDR(), len(idrReqs))
 	}
 	// Second copy 2ms later.
-	lastNow = now.Add(9 * time.Millisecond)
+	lastNow = lastNow.Add(2 * time.Millisecond)
 	rcv.Tick(lastNow)
 	if len(idrReqs) != 2 || idrReqs[1] != idrReqs[0] {
 		t.Fatalf("expected duplicate IDR_REQ copy: %v", idrReqs)
@@ -422,13 +423,14 @@ func TestReceiverFrameDeadlineAndNeedIDR(t *testing.T) {
 	if len(got) != 0 {
 		t.Fatal("non-IDR frame emitted while waiting for IDR")
 	}
-	// Another frame failure within 500ms must not issue a new request ID.
+	// Another frame failure within the IDR throttle window must not issue a new
+	// request ID.
 	data3 := makeFrame(r, 1332*15)
 	pkts3, _ := BuildFramePackets(3, 30, false, data3, 1, 12, 2, 3, 400)
 	for i := 0; i < 3; i++ {
 		rcv.HandlePacket(sealPackets(t, pkts3)[i], lastNow)
 	}
-	lastNow = lastNow.Add(7 * time.Millisecond)
+	lastNow = lastNow.Add(dl + time.Millisecond)
 	rcv.Tick(lastNow)
 	if len(idrReqs) != 2 {
 		t.Fatalf("IDR request not throttled: %d reqs", len(idrReqs))
@@ -497,6 +499,94 @@ func TestReceiverFrameDeadlineAndNeedIDR(t *testing.T) {
 }
 
 var lastNow time.Time
+
+func TestReceiverNoNackForDeadFrame(t *testing.T) {
+	r := rand.New(rand.NewSource(9))
+	var got []*Frame
+	var nackBatches [][]uint64
+	rcv := newTestReceiver(func(f *Frame) { got = append(got, f) },
+		func(seqs []uint64) { nackBatches = append(nackBatches, append([]uint64(nil), seqs...)) }, nil)
+	dl := time.Duration(protocol.DefaultFrameDeadlineMs) * time.Millisecond
+	now := time.Unix(3000, 0)
+
+	// Frame 1: only the first 5 packets arrive; it expires at the deadline.
+	data1 := makeFrame(r, 1332*15)
+	pkts1, _ := BuildFramePackets(1, 10, false, data1, 1, 12, 2, 3, 1)
+	wires1 := sealPackets(t, pkts1)
+	for i := 0; i < 5; i++ {
+		rcv.HandlePacket(wires1[i], now)
+	}
+	lastSeq1 := pkts1[len(pkts1)-1].Header.PacketSeq
+	rcv.Tick(now.Add(dl + time.Millisecond))
+	if !rcv.WaitingForIDR() || rcv.Stats().FramesDropped != 1 {
+		t.Fatalf("frame 1 not expired: %+v", rcv.Stats())
+	}
+	// Frame 2 arrives with a gap after frame 1's last seen seq. Those missing
+	// seqs belong to the already-dead frame 1 and must not be NACKed (the
+	// sender would retransmit packets of a frame nobody can use).
+	data2 := makeFrame(r, 1332*3)
+	pkts2, _ := BuildFramePackets(2, 20, false, data2, 1, 12, 2, 3, 100)
+	for _, w := range sealPackets(t, pkts2) {
+		rcv.HandlePacket(w, now.Add(dl+2*time.Millisecond))
+	}
+	rcv.Tick(now.Add(dl + 3*time.Millisecond))
+	for _, batch := range nackBatches {
+		for _, s := range batch {
+			if s > pkts1[4].Header.PacketSeq && s <= lastSeq1 {
+				t.Fatalf("NACKed seq %d of dead frame 1: %v", s, nackBatches)
+			}
+		}
+	}
+	// A live frame with a missing packet is still NACKed: frame 3 is an IDR
+	// (emitted while waiting for IDR) and drops one data shard + both parities
+	// of its only group.
+	data3 := makeFrame(r, 1332*3)
+	pkts3, _ := BuildFramePackets(3, 30, true, data3, 1, 12, 2, 3, 200)
+	wires3 := sealPackets(t, pkts3)
+	dropSeq := uint64(0)
+	for i, p := range pkts3 {
+		if p.Header.PktType == protocol.PktVideoData && p.Header.ShardIndex == 1 {
+			dropSeq = p.Header.PacketSeq
+			continue
+		}
+		if p.Header.PktType == protocol.PktFECParity {
+			continue
+		}
+		rcv.HandlePacket(wires3[i], now.Add(dl+5*time.Millisecond))
+	}
+	rcv.Tick(now.Add(dl + 6*time.Millisecond))
+	found := false
+	for _, batch := range nackBatches {
+		for _, s := range batch {
+			if s == dropSeq {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("live frame's missing seq %d not NACKed: %v", dropSeq, nackBatches)
+	}
+}
+
+func TestReceiverDefaultDeadlines(t *testing.T) {
+	rcv := NewReceiver(ReceiverConfig{Key: testKey, Salt: testSalt})
+	if rcv.cfg.FrameDeadline != protocol.DefaultFrameDeadlineMs*time.Millisecond {
+		t.Fatalf("default frame deadline %v", rcv.cfg.FrameDeadline)
+	}
+	if rcv.cfg.FrameDeadline != 12*time.Millisecond || rcv.cfg.IDRFrameDeadline != 30*time.Millisecond || rcv.cfg.IDRThrottle != 200*time.Millisecond {
+		t.Fatalf("defaults %+v", rcv.cfg)
+	}
+	// The deadline is clamped to MaxFrameDeadlineMs, which must stay above the
+	// default and the P-frame pacing spread.
+	clamped := NewReceiver(ReceiverConfig{Key: testKey, Salt: testSalt, FrameDeadline: time.Second})
+	if clamped.cfg.FrameDeadline != protocol.MaxFrameDeadlineMs*time.Millisecond {
+		t.Fatalf("clamped deadline %v", clamped.cfg.FrameDeadline)
+	}
+	if protocol.MaxFrameDeadlineMs < 2*protocol.DefaultPacingSpreadPMs {
+		t.Fatalf("max deadline %d leaves too little jitter margin over pacing spread %d",
+			protocol.MaxFrameDeadlineMs, protocol.DefaultPacingSpreadPMs)
+	}
+}
 
 func TestReceiverAuthFailureAndEpoch(t *testing.T) {
 	var got []*Frame
@@ -582,8 +672,8 @@ func TestLossyChannelSimulation(t *testing.T) {
 				rcv.HandlePacket(w, base)
 			}
 		}
-		// Advance through the 6-8 ms deadline window in 1 ms ticks.
-		for ms := 1; ms <= 8; ms++ {
+		// Advance through the frame deadline window in 1 ms ticks.
+		for ms := 1; ms <= protocol.DefaultFrameDeadlineMs; ms++ {
 			now := base.Add(time.Duration(ms) * time.Millisecond)
 			// Deliver retransmissions scheduled on the previous tick.
 			for _, w := range pendingRetx {
@@ -630,8 +720,8 @@ func TestLossyChannelSimulation(t *testing.T) {
 	if st.IdrRequests == 0 || st.IdrRecoveries == 0 {
 		t.Fatalf("IDR recovery never exercised: %+v", st)
 	}
-	// Requests must be throttled: at most one per 500ms of virtual time.
-	maxReq := int((frames*frameStep)/(500*time.Millisecond)) + 2
+	// Requests must be throttled: at most one per IDR throttle window of virtual time.
+	maxReq := int((frames*frameStep)/(protocol.DefaultIDRThrottleMs*time.Millisecond)) + 2
 	if int(st.IdrRequests) > maxReq {
 		t.Fatalf("IDR requests not throttled: %d > %d", st.IdrRequests, maxReq)
 	}
@@ -675,8 +765,8 @@ func TestPacerDelays(t *testing.T) {
 	if len(d) != 100 || d[0] != 0 {
 		t.Fatal("bad delays")
 	}
-	if d[99] > 4*time.Millisecond {
-		t.Fatalf("burst spread %v exceeds 4ms", d[99])
+	if d[99] > p.MaxSpreadP {
+		t.Fatalf("burst spread %v exceeds %v", d[99], p.MaxSpreadP)
 	}
 	for i := 1; i < len(d); i++ {
 		if d[i] <= d[i-1] {
@@ -696,9 +786,20 @@ func TestPacerDelays(t *testing.T) {
 	if p2.rateBps() < 200_000_000*1.25-1 {
 		t.Fatalf("smoothed rate not applied: %f", p2.rateBps())
 	}
-	// Consume never underflows.
-	p.Consume(now, 1<<30)
-	if p.BucketBytes != 0 {
-		t.Fatal("bucket underflow")
+	// Small frames are paced at the token-bucket rate, not the spread cap.
+	small := p.Delays(now, 10)
+	rate := 60_000_000 * 1.3 / 8.0
+	natural := time.Duration(float64(protocol.PacketSize) / rate * float64(time.Second))
+	if small[1] < natural-time.Microsecond || small[1] > natural+time.Microsecond {
+		t.Fatalf("small frame interval %v want ~%v", small[1], natural)
+	}
+	// A large IDR frame spreads over the larger IDR cap and is not compressed
+	// into a sub-millisecond gigabit burst.
+	idr := p.DelaysFor(now, 400, true)
+	if idr[399] > p.MaxSpreadIDR || idr[399] < p.MaxSpreadIDR/2 {
+		t.Fatalf("IDR spread %v out of range (cap %v)", idr[399], p.MaxSpreadIDR)
+	}
+	if p.MaxSpreadIDR > 16*time.Millisecond || p.MaxSpreadP > 12*time.Millisecond {
+		t.Fatal("spread caps must stay below the 16.7ms frame interval")
 	}
 }
